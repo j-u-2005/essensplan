@@ -69,7 +69,7 @@ GitHub → Profil → **Settings → Developer settings → Personal access toke
 ## Bedienung
 
 - **Plan**: Tage mit Mahlzeiten. 🔄 tauscht zufällig, ✏️ öffnet Vorschläge, Suche, eigenen Text, Portionen, Notiz, „Mag ich“, „Nie wieder“.
-- **Einkauf**: gruppiert, abhakbar, kopierbar. Salz/Öl/Wasser stehen unter „Vorrat“.
+- **Einkauf**: erst nach Bereich im Laden, darin nach Kochtag-Block (Bis Sonntag / Mo–Mi / Do–Fr / Sa–So), gleiche Zutaten je Block zusammengerechnet; abhakbar, kopierbar. Salz/Öl/Wasser stehen unter „Vorrat“.
 - **Woche**: Extra-Personen in der Firma (0–4), Tage, an denen Papa selbst kocht, Bruder-Tage (alles kalt essbar), Personen am Abend, HelloFresh-Tage. Gilt für neu erzeugte Pläne; Standardwerte für alle Wochen speicherbar.
 - Als App installieren: im Browser **Zum Startbildschirm hinzufügen**.
 
@@ -98,7 +98,7 @@ Nach Änderung an `blocklist.json` im Actions-Tab `step = reblock` starten, dami
 
 ```
 npm install
-npm test            # 24 Tests (Sperrliste, Parser, Generator, Einkauf, Datum)
+npm test            # 35 Tests (Sperrliste, Parser, Generator, Einkauf, Datum)
 npx wrangler dev    # lokal; .dev.vars mit APP_PASSWORD und SESSION_SECRET anlegen
 ```
 
