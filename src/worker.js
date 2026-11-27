@@ -6,7 +6,7 @@ import { compileBlocklist, checkRecipe } from './lib/blocklist.js';
 import { classifyRecipe, rawContext } from './lib/classify.js';
 import { parseIngredient } from './lib/ingredients.js';
 import { flagLines } from './lib/substitutes.js';
-import { extractFromHtml, ingredientsFromText } from './lib/extract.js';
+import { extractFromHtml, ingredientsFromText, titleFromText, instagramEmbedUrl } from './lib/extract.js';
 import { isValidISO, weekdayIndex, planningWeek } from './lib/dates.js';
 
 const enc = new TextEncoder();
@@ -361,30 +361,43 @@ async function handleApi(request, env, url) {
       if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.') || /^(\d{1,3}\.){3}\d{1,3}$/.test(u.hostname) || /(^|\.)(localhost|local|internal)$/.test(u.hostname)) {
         return fail(400, 'Dieser Link ist nicht erlaubt.');
       }
-      try {
-        const res = await fetch(u.href, {
-          headers: { 'user-agent': 'Mozilla/5.0 (compatible; EssensplanBot/1.0; privater Gebrauch)', 'accept-language': 'de-DE,de;q=0.9' },
+      const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15';
+      const tryFetch = async (target, ua) => {
+        const res = await fetch(target, {
+          headers: { 'user-agent': ua, 'accept-language': 'de-DE,de;q=0.9', accept: 'text/html,application/xhtml+xml' },
           redirect: 'follow',
           signal: AbortSignal.timeout(8000),
         });
-        if (res.ok) found = extractFromHtml((await res.text()).slice(0, 1500000));
-        else note = `Die Seite antwortete mit ${res.status}.`;
-      } catch {
-        note = 'Die Seite konnte nicht geladen werden.';
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.text()).slice(0, 1500000);
+      };
+      const targets = [];
+      const embed = instagramEmbedUrl(u.href);
+      if (embed) targets.push([embed, BROWSER_UA]);
+      targets.push([u.href, 'Mozilla/5.0 (compatible; EssensplanBot/1.0; privater Gebrauch)'], [u.href, BROWSER_UA]);
+      for (const [target, ua] of targets) {
+        try {
+          const r = extractFromHtml(await tryFetch(target, ua), u.href);
+          if (r && (!found || r.ingredients.length > found.ingredients.length || (!found.title && r.title))) found = r;
+          if (found && found.ingredients.length >= 2) break;
+        } catch (e) {
+          note = `Die Seite antwortete nicht (${e.message}).`;
+        }
       }
     }
     if ((!found || found.ingredients.length < 2) && text) {
       const ing = ingredientsFromText(text);
-      found = { title: found?.title || '', servings: null, minutes: null, ingredients: ing, how: 'eingefügter Text' };
+      found = { title: found?.title || titleFromText(text, ing), servings: found?.servings ?? null, minutes: found?.minutes ?? null, ingredients: ing, how: 'eingefügter Text' };
     }
     if (!found || found.ingredients.length < 2) {
       return json({
         ok: false,
-        title: found?.title || '',
+        title: found?.title || (text ? titleFromText(text, []) : ''),
         message: `${note ? note + ' ' : ''}Aus dem Link konnten keine Zutaten gelesen werden (bei Instagram oft nicht möglich). Kopiere die Beschreibung des Beitrags in das Textfeld und klicke noch einmal auf „Auslesen“.`,
       });
     }
     const lines = found.ingredients.slice(0, 60);
+    if (!found.title) found.title = titleFromText(text, lines);
     const flagged = flagLines(lines, rawContext(found.title, []), compileBlocklist(blocklistConfig));
     return json({ ok: true, title: found.title, servings: found.servings, minutes: found.minutes, ingredients: lines, flagged, how: found.how });
   }

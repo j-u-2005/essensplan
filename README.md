@@ -98,7 +98,7 @@ Nach Änderung an `blocklist.json` im Actions-Tab `step = reblock` starten, dami
 
 ```
 npm install
-npm test            # 42 Tests (Sperrliste, Parser, Generator, Einkauf, Datum)
+npm test            # 46 Tests (Sperrliste, Parser, Generator, Einkauf, Datum)
 npx wrangler dev    # lokal; .dev.vars mit APP_PASSWORD und SESSION_SECRET anlegen
 ```
 
@@ -119,5 +119,7 @@ npx wrangler dev    # lokal; .dev.vars mit APP_PASSWORD und SESSION_SECRET anleg
 - **Meal-Prep-Übersichtsseiten** (`seedPages` in `config/sources.json`: lecker „Meal Prep“/„Frühstück“, ALDI SÜD „Gerichte zum Vorkochen“, REWE „Meal-Prepping“): Die dort verlinkten Rezepte werden beim Import als Allererstes geholt.
 - **Eigene Rezepte** (Instagram, YouTube, Blogs, Familienrezepte): in `config/manual-recipes.json` eintragen (url, title, servings, minutes, ingredients, optional steps und `slots` B/L/D/F). Der Schritt `import` lädt sie in die Datenbank, `reblock` lässt ihre Zuordnung unangetastet. Beispiel steht im Feld `_beispiel`.
 - **Reiter „Rezepte“ in der App**: eigene Rezepte direkt eintragen (Titel, optional Link zu Instagram/YouTube/Blog, Portionen, Minuten, Zutaten eine pro Zeile, Mahlzeiten Frühstück/Mittag/Abend/Firma). Sperrliste wird geprüft, eigene Rezepte werden bevorzugt eingeplant und lassen sich dort wieder löschen. `reblock` ändert sie nicht.
-- **Link statt Abtippen**: Im Reiter „Rezepte“ Link einfügen und „Auslesen“. Gelesen werden die Rezeptdaten von Blogs/Rezeptseiten (schema.org), bei YouTube die Videobeschreibung, bei Instagram die Beitragsbeschreibung (klappt dort oft nicht – dann den Beschreibungstext ins Textfeld kopieren). Titel, Portionen, Zeit und Zutaten werden eingetragen und können korrigiert werden.
+- **Link statt Abtippen**: Im Reiter „Rezepte“ Link einfügen und „Auslesen“. Gelesen werden die Rezeptdaten von Blogs/Rezeptseiten (schema.org), bei YouTube die Videobeschreibung, bei Instagram die Beitragsbeschreibung über die öffentliche Embed-Seite (klappt nicht immer – dann den Beschreibungstext ins Textfeld kopieren). Titel, Portionen, Zeit und Zutaten werden eingetragen und können korrigiert werden.
 - **Ersatzzutaten**: Steht eine gesperrte Zutat (z. B. Pilze, Feta, Kichererbsen) im Rezept, schlägt die App passenden Ersatz mit gleicher Menge vor (z. B. 300 g Champignons → 300 g Zucchini / Aubergine / Räuchertofu) oder lässt die Zutat weg. Die Auswahl ersetzt die Zeile; gespeichert wird erst ohne gesperrte Zutaten. Ersatzlisten stehen in `src/lib/substitutes.js`.
+- **Name automatisch**: Er kommt aus der Seite (Rezepttitel, Videotitel) oder – bei eingefügtem Text/Instagram-Beschreibung – aus der ersten sinnvollen Zeile (ohne Emojis, Hashtags, Links). Gibt es keine, heißt das Rezept „Rezept mit <erste Zutat>“. Das Namensfeld bleibt editierbar.
+- **Beliebige Seiten**: Gelesen werden schema.org-Rezeptdaten (JSON-LD und Microdata), YouTube-/Seitenbeschreibungen und Seitentext mit Abschnitt „Zutaten“.

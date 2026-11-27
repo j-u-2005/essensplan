@@ -321,7 +321,7 @@ async function renderRecipes(main) {
   main.innerHTML = `
     <section class="card">
       <h2>Rezept per Link oder Text übernehmen</h2>
-      <p class="hint">Link einfügen (Blog, Rezeptseite, YouTube, Instagram) – Zutaten werden automatisch gelesen. Bei Instagram klappt das oft nicht: dann die Beschreibung des Beitrags in das Textfeld kopieren.</p>
+      <p class="hint">Link einfügen (jede Rezeptseite, Blog, YouTube, Instagram) – Name und Zutaten werden automatisch gelesen. Klappt der Link nicht (bei Instagram manchmal), einfach die Beschreibung in das Textfeld kopieren: Der Name wird daraus automatisch erkannt.</p>
       <label class="lbl">Link<input class="field" id="r_url" inputmode="url" placeholder="https://…"></label>
       <label class="lbl">Text (optional, z. B. Beschreibung kopiert)<textarea class="field" id="r_text" rows="3" placeholder="Zutaten: …"></textarea></label>
       <div class="actions"><button class="primary" id="analyze">Auslesen</button></div>
@@ -390,13 +390,15 @@ async function renderRecipes(main) {
     $('#analyzeMsg').textContent = 'Lese …';
     try {
       const r = await api('/api/recipes/analyze', { method: 'POST', body: { url, text } });
+      const titleEl = $('#r_title');
+      const setTitle = (t) => { if (t && (!titleEl.value || titleEl.dataset.auto === titleEl.value)) { titleEl.value = t; titleEl.dataset.auto = t; } };
       if (!r.ok) {
         $('#analyzeMsg').textContent = r.message;
-        if (r.title && !$('#r_title').value) $('#r_title').value = r.title;
+        setTitle(r.title);
         return;
       }
       $('#analyzeMsg').textContent = `Gelesen aus: ${r.how}. Bitte Titel, Portionen und Mahlzeiten prüfen.`;
-      if (r.title) $('#r_title').value = r.title;
+      setTitle(r.title);
       if (r.servings) $('#r_srv').value = r.servings;
       if (r.minutes) $('#r_min').value = Math.min(600, r.minutes);
       $('#r_ing').value = r.ingredients.join('\n');
