@@ -130,6 +130,24 @@ dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .prep .sub { display: block; color: var(--muted); font-size: .82rem; }
 .prep .for { display: block; font-size: .85rem; color: var(--brand); }
 .warnbox { background: var(--c-breakfast); border-radius: 12px; padding: 8px 12px; color: var(--warn); font-size: .88rem; margin-bottom: 12px; }
+.shop .blockhead { margin: 8px 0 2px; padding: 2px 10px; display: inline-block; border-radius: 999px; background: var(--brand-soft); color: var(--brand); font-size: .75rem; font-weight: 600; letter-spacing: .03em; }
 .shop label .when { display: block; font-size: .78rem; color: var(--muted); }
 .shop label > span { flex: 1; }
 @media print { .topbar, .btns, #toast { display: none; } .day { break-inside: avoid; } }
+
+.rform { display: grid; gap: 10px; }
+.rform label { display: grid; gap: 4px; font-size: .8rem; color: var(--muted); }
+.rform .inline { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.rform textarea.field { resize: vertical; font: inherit; }
+.rform .slots { border: 1px solid var(--line, #e6e3f3); border-radius: 12px; padding: 8px 12px; display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.rform .slots legend { font-size: .75rem; color: var(--muted); padding: 0 4px; }
+.rform .slots label { display: flex; flex-direction: row; align-items: center; gap: 6px; color: var(--text, inherit); font-size: .9rem; }
+.card { background: var(--card, #fff); border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin: 12px 0; }
+.card h2 { margin: 0 0 6px; font-size: 1.05rem; }
+.card .hint { color: var(--muted); font-size: .85rem; margin: 0 0 10px; }
+
+.lbl { display: grid; gap: 4px; font-size: .8rem; color: var(--muted); margin: 8px 0; }
+.flag { margin: 8px 0; display: grid; gap: 4px; }
+.flag .bad { font-weight: 600; }
+.flag.done { opacity: .55; }
+#flags:empty { display: none; }

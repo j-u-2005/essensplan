@@ -43,6 +43,7 @@ async function api(path, options = {}) {
   if (!res.ok) {
     const err = new Error(data.error || `Fehler ${res.status}`);
     err.status = res.status;
+    err.data = data;
     throw err;
   }
   return data;
@@ -89,7 +90,7 @@ function shell() {
         <button class="iconbtn" id="next" aria-label="Nächste Woche">›</button>
       </div>
       <nav class="tabs" role="tablist">
-        ${[['plan', 'Plan'], ['prep', 'Vorbereitung'], ['shop', 'Einkauf'], ['week', 'Woche']]
+        ${[['plan', 'Plan'], ['prep', 'Vorbereitung'], ['shop', 'Einkauf'], ['week', 'Woche'], ['recipes', 'Rezepte']]
           .map(([id, l]) => `<button role="tab" data-view="${id}" aria-selected="${state.view === id}">${l}</button>`).join('')}
       </nav>
     </header>
@@ -114,6 +115,7 @@ async function render() {
     if (state.view === 'plan') await renderPlan(main);
     else if (state.view === 'prep') await renderPrep(main);
     else if (state.view === 'shop') await renderShop(main);
+    else if (state.view === 'recipes') await renderRecipes(main);
     else await renderWeek(main);
   } catch (e) {
     if (e.message !== 'Nicht angemeldet') main.innerHTML = `<p class="empty">${esc(e.message)}</p>`;
@@ -274,7 +276,7 @@ function openEditor(item) {
   const pickList = (list) => list.length
     ? list.map((r) => `<div class="cand">
         ${r.image ? `<img class="thumb" loading="lazy" referrerpolicy="no-referrer" src="${esc(r.image)}" alt="">` : '<div class="thumb"></div>'}
-        <div><div class="t">${esc(r.title)}</div><div class="m">${r.minutes} min · ${esc(r.source)} · <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">ansehen</a></div></div>
+        <div><div class="t">${esc(r.title)}</div><div class="m">${r.minutes} min · ${esc(r.source)} · ${/^https?:/.test(r.url) ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">ansehen</a>` : 'eigenes Rezept'}</div></div>
         <button class="primary" data-pick="${r.id}">Nehmen</button></div>`).join('')
     : '<p class="hint">Nichts gefunden.</p>';
   const bindPicks = (root) => root.querySelectorAll('[data-pick]').forEach((b) => (b.onclick = () => put({ recipe_id: Number(b.dataset.pick) }, 'Übernommen')));
@@ -310,6 +312,118 @@ function openEditor(item) {
     $('#cands').innerHTML = pickList(candidates);
     bindPicks($('#cands'));
   }).catch((e) => { $('#cands').innerHTML = `<p class="hint">${esc(e.message)}</p>`; });
+}
+
+// ---------- Eigene Rezepte ----------
+async function renderRecipes(main) {
+  const { recipes } = await api('/api/recipes/manual');
+  const slotNames = (r) => [r.s_breakfast && 'Frühstück', r.s_lunch && 'Mittag', r.s_dinner && 'Abend', r.s_firma && 'Firma'].filter(Boolean).join(', ');
+  main.innerHTML = `
+    <section class="card">
+      <h2>Rezept per Link oder Text übernehmen</h2>
+      <p class="hint">Link einfügen (Blog, Rezeptseite, YouTube, Instagram) – Zutaten werden automatisch gelesen. Bei Instagram klappt das oft nicht: dann die Beschreibung des Beitrags in das Textfeld kopieren.</p>
+      <label class="lbl">Link<input class="field" id="r_url" inputmode="url" placeholder="https://…"></label>
+      <label class="lbl">Text (optional, z. B. Beschreibung kopiert)<textarea class="field" id="r_text" rows="3" placeholder="Zutaten: …"></textarea></label>
+      <div class="actions"><button class="primary" id="analyze">Auslesen</button></div>
+      <p class="hint" id="analyzeMsg"></p>
+    </section>
+    <section class="card">
+      <h2>Rezept prüfen und speichern</h2>
+      <div id="flags"></div>
+      <form id="rform" class="rform">
+        <label>Titel<input class="field" id="r_title" maxlength="140" required placeholder="z. B. Hähnchen-Reis-Pfanne"></label>
+        <div class="inline">
+          <label>Portionen<input class="field" id="r_srv" type="number" min="1" max="12" value="4"></label>
+          <label>Minuten<input class="field" id="r_min" type="number" min="5" max="600" value="30"></label>
+        </div>
+        <label>Zutaten (eine pro Zeile, mit Menge)<textarea class="field" id="r_ing" rows="8" required placeholder="500 g Hähnchenbrust&#10;300 g Reis&#10;1 Zucchini&#10;2 EL Öl"></textarea></label>
+        <fieldset class="slots"><legend>Passt zu</legend>
+          <label><input type="checkbox" value="B"> 🥣 Frühstück</label>
+          <label><input type="checkbox" value="L" checked> 🍱 Mittag</label>
+          <label><input type="checkbox" value="D"> 🍽️ Abend</label>
+          <label><input type="checkbox" value="F"> 🏢 Firma</label>
+        </fieldset>
+        <div class="actions"><button class="primary" type="submit">Speichern</button></div>
+      </form>
+    </section>
+    <section class="card">
+      <h2>Meine Rezepte (${recipes.length})</h2>
+      ${recipes.length ? recipes.map((r) => `<div class="cand">
+          <div class="thumb"></div>
+          <div><div class="t">${/^https?:/.test(r.url) ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a>` : esc(r.title)}</div>
+          <div class="m">${r.servings} Portionen · ${r.minutes} min · ${esc(slotNames(r))}</div></div>
+          <button class="ghost danger" data-del="${r.id}" aria-label="Rezept löschen">🗑️</button></div>`).join('') : '<p class="hint">Noch keine eigenen Rezepte.</p>'}
+    </section>`;
+
+  // Zutaten, die auf der Sperrliste stehen: Ersatz vorschlagen, Auswahl ersetzt die Zeile im Textfeld
+  const showFlags = (flagged) => {
+    const box = $('#flags');
+    if (!flagged || !flagged.length) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="warnbox"><strong>Diese Zutaten magst du nicht – Ersatz wählen:</strong>
+      ${flagged.map((f, i) => `<div class="flag">
+        <div><span class="bad">${esc(f.line)}</span> <small>(${esc(f.labels.join(', '))})</small></div>
+        <select class="field" data-flag="${i}">
+          <option value="">Ersatz wählen …</option>
+          ${f.options.map((o, j) => `<option value="${j}">${o.line ? `Ersatz: ${esc(o.line)}` : 'Zutat weglassen'}</option>`).join('')}
+        </select></div>`).join('')}
+    </div>`;
+    box.querySelectorAll('select[data-flag]').forEach((sel) => (sel.onchange = () => {
+      if (sel.value === '') return;
+      const f = flagged[Number(sel.dataset.flag)];
+      const opt = f.options[Number(sel.value)];
+      const ta = $('#r_ing');
+      const lines = ta.value.split('\n');
+      const idx = lines.findIndex((l) => l.trim() === f.line.trim());
+      if (idx >= 0) {
+        if (opt.line) lines[idx] = opt.line; else lines.splice(idx, 1);
+        ta.value = lines.join('\n');
+        sel.closest('.flag').classList.add('done');
+        toast(opt.line ? 'Zutat ersetzt' : 'Zutat entfernt');
+      }
+    }));
+  };
+
+  $('#analyze').onclick = async () => {
+    const url = $('#r_url').value.trim();
+    const text = $('#r_text').value.trim();
+    if (!url && !text) { toast('Bitte Link oder Text einfügen'); return; }
+    $('#analyzeMsg').textContent = 'Lese …';
+    try {
+      const r = await api('/api/recipes/analyze', { method: 'POST', body: { url, text } });
+      if (!r.ok) {
+        $('#analyzeMsg').textContent = r.message;
+        if (r.title && !$('#r_title').value) $('#r_title').value = r.title;
+        return;
+      }
+      $('#analyzeMsg').textContent = `Gelesen aus: ${r.how}. Bitte Titel, Portionen und Mahlzeiten prüfen.`;
+      if (r.title) $('#r_title').value = r.title;
+      if (r.servings) $('#r_srv').value = r.servings;
+      if (r.minutes) $('#r_min').value = Math.min(600, r.minutes);
+      $('#r_ing').value = r.ingredients.join('\n');
+      showFlags(r.flagged);
+      $('#rform').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) { $('#analyzeMsg').textContent = err.message; }
+  };
+
+  $('#rform').onsubmit = async (e) => {
+    e.preventDefault();
+    const slots = [...document.querySelectorAll('.slots input:checked')].map((i) => i.value).join('');
+    try {
+      await api('/api/recipes/manual', {
+        method: 'POST',
+        body: { title: $('#r_title').value, url: $('#r_url').value.trim(), servings: Number($('#r_srv').value), minutes: Number($('#r_min').value), ingredients: $('#r_ing').value, slots },
+      });
+      toast('Rezept gespeichert');
+      await renderRecipes(main);
+    } catch (err) {
+      if (err.data?.flagged?.length) showFlags(err.data.flagged);
+      fail(err);
+    }
+  };
+  main.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
+    if (!confirm('Dieses Rezept löschen? Es wird auch aus allen Plänen entfernt.')) return;
+    try { await api(`/api/recipes/${b.dataset.del}`, { method: 'DELETE' }); toast('Gelöscht'); await renderRecipes(main); } catch (err) { fail(err); }
+  }));
 }
 
 // ---------- Vorbereitung ----------
@@ -374,7 +488,7 @@ async function renderShop(main) {
   let checks = {};
   try { checks = JSON.parse(localStorage.getItem(key) || '{}'); } catch { /* leer */ }
   const save = () => { try { localStorage.setItem(key, JSON.stringify(checks)); } catch { /* ignorieren */ } };
-  const line = (it) => `<label class="${checks[it.text] ? 'done' : ''}"><input type="checkbox" data-k="${esc(it.text)}" ${checks[it.text] ? 'checked' : ''}><span>${esc(it.text)}${it.when && it.when.length ? `<small class="when">${esc(it.when.join(' · '))}</small>` : ''}</span></label>`;
+  const line = (it) => `<label class="${checks[`${it.block}:${it.text}`] ? 'done' : ''}"><input type="checkbox" data-k="${esc(`${it.block}:${it.text}`)}" ${checks[`${it.block}:${it.text}`] ? 'checked' : ''}><span>${esc(it.text)}${it.when && it.when.length ? `<small class="when">${esc(it.when.join(' · '))}</small>` : ''}</span></label>`;
 
   if (!data.groups.length && !data.pantry.length) {
     main.innerHTML = '<p class="empty">Keine Einkaufsliste – für diese Woche gibt es noch keinen Plan.</p>';
@@ -382,9 +496,9 @@ async function renderShop(main) {
   }
   main.innerHTML = `<div class="shop">
     <div class="actions"><button class="ghost" id="copy">📋 Liste kopieren</button><button class="ghost" id="reset">Haken zurücksetzen</button></div>
-    ${data.groups.map((g) => `<h3>${esc(g.category)}</h3>${g.items.map(line).join('')}`).join('')}
+    ${data.groups.map((g) => `<h3>${esc(g.category)}</h3>${g.blocks.map((b) => `<div class="blockhead">${esc(b.label)}</div>${b.items.map(line).join('')}`).join('')}`).join('')}
     ${data.pantry.length ? `<details><summary>Vorrat (hast du vermutlich)</summary>${data.pantry.map(line).join('')}</details>` : ''}
-    <p class="hint">Mengen sind gerundet. Mittagessen/Frühstück sind mit 80 % der Rezeptportion gerechnet.</p></div>`;
+    <p class="hint">Sortiert nach Bereich im Laden, darin nach dem Tag, an dem gekocht wird; gleiche Zutaten sind je Block zusammengerechnet. Mengen sind gerundet. Mittagessen/Frühstück sind mit 80 % der Rezeptportion gerechnet.</p></div>`;
   main.onchange = (e) => {
     const cb = e.target.closest('input[data-k]');
     if (!cb) return;
@@ -394,7 +508,7 @@ async function renderShop(main) {
   };
   $('#reset').onclick = () => { checks = {}; save(); renderShop(main); };
   $('#copy').onclick = async () => {
-    const text = data.groups.map((g) => `${g.category}\n${g.items.map((i) => `- ${i.text}${i.when && i.when.length ? ` (${i.when.join(', ')})` : ''}`).join('\n')}`).join('\n\n');
+    const text = data.groups.map((g) => `${g.category}\n${g.blocks.map((b) => `${b.label}:\n${b.items.map((i) => `- ${i.text}${i.when && i.when.length ? ` (${i.when.join(', ')})` : ''}`).join('\n')}`).join('\n')}`).join('\n\n');
     try { await navigator.clipboard.writeText(text); toast('Kopiert'); } catch { toast('Kopieren nicht möglich'); }
   };
 }

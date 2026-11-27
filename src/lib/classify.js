@@ -22,10 +22,19 @@ const SAVORY = /(rührei|käse|schinken|wurst|speck|avocado|gemüse|herzhaft|hac
 const RAW_CONTEXT = /(salat|sandwich|wrap|burger|bowl|brot|belegt|bruschetta|carpaccio|tatar|rohkost|dip|dressing|smoothie|shake|overnight|bircher|müsli|tramezzini|baguette|toast|taco|burrito|fajita|döner|gyros|sushi|sommerrolle|snack)/u;
 const COLD = /(salat|wrap|sandwich|bowl|quiche|pizza|focaccia|frikadelle|bällchen|laibchen|bratling|baguette|brot|belegt|tortilla|rolle|overnight|müsli|joghurt|quark|muffin|riegel|ball|kuchen|obst|dip|granola|bircher|chia|cracker|cookie|keks)/u;
 const WARM_ONLY = /(suppe|eintopf|auflauf|gratin|curry|braten|risotto|gulasch|porridge|milchreis|grießbrei|griesbrei|rührei|omelett|french toast|püree|chili|dal\b|pfannkuchen|waffel)/u;
-const NO_MICRO = /(soufflé|spiegelei|omelett|knusprig|frittiert|schnitzel|pommes|backfisch|crêpe|crepe|waffel|pancake|pfannkuchen)/u;
+const NO_MICRO = /(soufflé|spiegelei|omelett|frittiert|schnitzel|pommes|backfisch|crêpe|crepe|waffel|pancake|pfannkuchen)/u;
 const OATS = /(hafer|oat|porridge|overnight|bircher|granola|müsli)/u;
 const FRUCTOSE = /(honig|agave|apfelsaft|apfel(?!saft)|äpfel|birne|trockenfrüchte|rosine|dattel|traube|süßkirsche|mango|wassermelone|zwetschge|pflaume|obstsaft|apfelmus|ahornsirup|sirup)/u;
 const EXPENSIVE = /(rind|lamm|steak|entrecôte|filet|garnele|lachs|ente\b|wild|kalb|serrano|prosciutto|parmaschinken|pinienkerne|avocado|cashew|mandel|nüsse)/gu;
+
+// Meal-Prep-tauglich: Gerichte, die sich vorkochen, im Kühlschrank halten und kalt oder in der Mikrowelle gut schmecken
+const KEEPS_WELL = /(meal.?prep|vorkoch|suppe|eintopf|curry|chili|dal\b|auflauf|lasagne|gratin|gulasch|bolognese|ragout|ragù|reispfanne|nudelpfanne|nudelsalat|reissalat|couscous|bulgur|linsen|bowl|burrito|wrap|quiche|frittata|bratling|frikadelle|bällchen|laibchen|bällchen|hackbraten|enchilada|tortilla|paella|jambalaya|one.?pot|ofengemüse|gemüsepfanne|reis-?pfanne|pfanne|geschnetzelt|reis-?salat|kartoffelsalat|nudeln|pasta|penne|spaghetti|bandnudel|nudeln.*ofen|pasta.*ofen|lunchbox|taschen|börek|strudel|muffin.*herzhaft)/u;
+// Schmecken nur frisch zubereitet – nichts für Vorkochen/Aufwärmen
+const FRESH_ONLY = /(schnitzel|steak|spiegelei|pommes|soufflé|knusprig|frittiert|tempura|fondue|raclette|rührei|omelett|pfannkuchen|crêpe|crepe|carbonara|risotto|flammkuchen|gebacken.*camembert|backofenkäse|bruschetta|carpaccio|tatar|sashimi|reibekuchen|kartoffelpuffer|rösti|waffel|spätzle|knödel|gnocchi)/u;
+
+// Süßes Frühstück zum Vorbereiten (Kühlschrank/Vorrat) – kein Frisch-Frühstück à la French Toast
+const BF_KEEPS = /(overnight|bircher|chia|granola|müsli|porridge|haferflocken|oats|milchreis|grießbrei|griesbrei|muffin|bananenbrot|riegel|joghurt|quark|pudding|pancake|pfannkuchen|waffel|waffle|brot|kuchen|skyr|parfait|baked|kokos)/u;
+const BF_FRESH = /(french toast|toast|schmarrn|crêpe|crepe|soufflé|spiegelei|smoothie|shake|eierkuchen|flambi|rührei|omelett|karamell.*apfel)/u;
 
 // Gerichte, die man vorkocht und in der Firma nur noch aufwärmt (ca. 5 Minuten)
 const FIRMA_TYPES = ['suppe', 'reis', 'auflauf', 'pasta', 'pfanne', 'kartoffel'];
@@ -96,7 +105,7 @@ export function classifyRecipe(r) {
   const mainish = MAIN.test(title) || MAIN.test(cats);
   const sweet = SWEET.test(title) && !SAVORY.test(title);
   // Frühstück ist immer süß
-  const bf = !nonMeal && sweet && (BREAKFAST.test(title) || /frühstück/u.test(cats)) && !mainish;
+  const bf = !nonMeal && sweet && (BREAKFAST.test(title) || /frühstück/u.test(cats)) && !mainish && BF_KEEPS.test(title) && !BF_FRESH.test(title);
   const snack = !nonMeal && SNACK.test(title) && !mainish;
   const proteinIng = PROTEINS.some(([, re]) => re.test(ing));
 
@@ -106,8 +115,10 @@ export function classifyRecipe(r) {
 
   const savory = !SWEET_DISH.test(title);
   const sDinner = savory && !nonMeal && !COLD_DINNER.test(title) && !dessert && !bf && !snack && (mainish || (proteinIng && (r.ingredients || []).length >= 4));
+  // Mittagessen wird vorgekocht: muss sich halten und aufwärmen/kalt essen lassen
+  const prepOk = (KEEPS_WELL.test(title) || (KEEPS_WELL.test(cats) && /meal.?prep|vorkoch/u.test(cats))) && !FRESH_ONLY.test(title) && shelf >= 3;
   const sLunch =
-    savory && !nonMeal && !dessert && !bf && !snack && (LUNCH.test(text) || /mittag/u.test(cats) || (sDinner && shelf >= 3));
+    prepOk && savory && !nonMeal && !dessert && !bf && !snack && (LUNCH.test(text) || /mittag/u.test(cats) || (sDinner && shelf >= 3));
 
   const warmOnly = WARM_ONLY.test(title);
   const coldOk = bf ? !warmOnly : COLD.test(text) && !warmOnly;

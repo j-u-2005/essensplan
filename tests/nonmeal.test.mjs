@@ -37,3 +37,19 @@ test('Frühstück süß, Mittag/Abend herzhaft', () => {
   const kartoffel = classifyRecipe({ title: 'Süßkartoffel-Curry mit Reis', ingredients: ['400 g Süßkartoffel', '200 g Reis', '1 Dose Kokosmilch', '2 EL Currypaste'], minutes: 35 });
   assert.equal(kartoffel.s_dinner, 1);
 });
+
+test('Mittagessen nur meal-prep-tauglich: Eintopf ja, Schnitzel nein', async () => {
+  const { classifyRecipe } = await import('../src/lib/classify.js');
+  const ing = ['300 g Hackfleisch', '1 Dose Tomaten', '200 g Reis', '1 Möhre', '2 EL Öl'];
+  assert.equal(classifyRecipe({ title: 'Chili con Carne', ingredients: ing, minutes: 40 }).s_lunch, 1);
+  assert.equal(classifyRecipe({ title: 'Wiener Schnitzel', ingredients: ing, minutes: 30 }).s_lunch, 0);
+  assert.equal(classifyRecipe({ title: 'Gebratene Hähnchenbrust mit Salat', ingredients: ing, minutes: 30 }).s_lunch, 0);
+});
+
+test('Frühstück: Vorbereitbares ja, Frisch-Frühstück nein', async () => {
+  const { classifyRecipe } = await import('../src/lib/classify.js');
+  const ing = ['100 g Haferflocken', '200 g Joghurt', '1 EL Honig', '100 g Beeren'];
+  assert.equal(classifyRecipe({ title: 'Overnight Oats mit Beeren', ingredients: ing, minutes: 10 }).s_breakfast, 1);
+  assert.equal(classifyRecipe({ title: 'French Toast mit Zimt und Zucker', ingredients: ing, minutes: 15 }).s_breakfast, 0);
+  assert.equal(classifyRecipe({ title: 'Beeren-Smoothie', ingredients: ing, minutes: 5 }).s_breakfast, 0);
+});

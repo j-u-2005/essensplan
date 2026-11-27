@@ -59,3 +59,27 @@ test('Druckansicht: drei Seiten, kein Skript, HTML-escaped', () => {
   assert.ok(html.includes('Firma (Papa)'));
   assert.ok(html.includes('KW 48'));
 });
+
+test('Einkaufsliste: nach Block getrennt, je Block zusammengerechnet', async () => {
+  const { buildShopping } = await import('../src/lib/shopping.js');
+  const ing = [{ n: 'Hähnchenbrust', a: 200, u: 'g' }];
+  const entries = [
+    { ingredients: ing, servings: 2, factor: 2, block: 'sun', labels: [{ text: 'So Vorbereitung', rank: -10 }] },
+    { ingredients: ing, servings: 2, factor: 2, block: 'sun', labels: [{ text: 'So Vorbereitung', rank: -10 }] },
+    { ingredients: ing, servings: 2, factor: 4, block: 'doFr', labels: [{ text: 'Do Abend kochen', rank: 35 }] },
+  ];
+  const { groups } = buildShopping(entries, rules);
+  const fleisch = groups.find((g) => g.category === 'Fleisch & Wurst');
+  assert.deepEqual(fleisch.blocks.map((b) => b.block), ['sun', 'doFr']);
+  assert.equal(fleisch.blocks[0].items[0].text, '400 g Hähnchenbrust');
+  assert.equal(fleisch.blocks[1].items[0].text, '400 g Hähnchenbrust');
+  assert.deepEqual(fleisch.blocks[1].items[0].when, ['Do Abend kochen']);
+});
+
+test('Einkaufsliste in der Woche: jede Zeile hat einen Block', () => {
+  const { pool, items } = weekFixture();
+  const { shopping } = assembleWeek(items, pool, rules);
+  for (const g of shopping.groups) for (const i of g.items) assert.ok(['sun', 'moMi', 'doFr', 'saSo'].includes(i.block));
+  const blocks = new Set(shopping.groups.flatMap((g) => g.items.map((i) => i.block)));
+  assert.ok(blocks.size >= 2, 'mindestens zwei Einkaufsblöcke');
+});

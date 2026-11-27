@@ -95,12 +95,12 @@ function prepPage(prep) {
 function shopPage(shopping) {
   const line = (it) => `<li><span class="box"></span><span class="n">${esc(it.text)}</span>${it.when && it.when.length ? `<span class="wh">${esc(it.when.join(' · '))}</span>` : ''}</li>`;
   const groups = shopping.groups
-    .map((g) => `<section class="cat"><h3>${esc(g.category)}</h3><ul>${g.items.map(line).join('')}</ul></section>`)
+    .map((g) => `<section class="cat"><h3>${esc(g.category)}</h3>${g.blocks.map((b) => `<div class="bh">${esc(b.label)}</div><ul>${b.items.map(line).join('')}</ul>`).join('')}</section>`)
     .join('');
   const pantry = shopping.pantry.length
     ? `<section class="cat pantry"><h3>Vorrat <small>vermutlich vorhanden</small></h3><ul>${shopping.pantry.map(line).join('')}</ul></section>`
     : '';
-  return `<div class="page"><header><h1>Einkaufsliste</h1><p>Rechts steht, wann die Zutat gebraucht wird</p></header><div class="cats">${groups}${pantry}</div></div>`;
+  return `<div class="page"><header><h1>Einkaufsliste</h1><p>Nach Bereich im Laden, darin nach Kochtag – rechts steht, wann die Zutat gebraucht wird</p></header><div class="cats">${groups}${pantry}</div></div>`;
 }
 
 export const PRINT_CSS = `
@@ -140,6 +140,7 @@ li .for { color: #4a4778; }
 .cat .n { flex: 1; }
 .cat .wh { font-size: 8pt; color: #6d6a8c; text-align: right; max-width: 48%; }
 .cat.pantry { background: #f7f6fb; }
+.bh { display: inline-block; margin: 5px 0 1px; padding: 1px 8px; border-radius: 999px; background: #ece9fb; color: #4a4778; font-size: 7.5pt; font-weight: 600; }
 .warn { margin-top: 8px; border-radius: 10px; padding: 6px 10px; background: #fff0e8; color: #8a4a2a; font-size: 9pt; }
 .warn p { margin: 2px 0; }
 `;

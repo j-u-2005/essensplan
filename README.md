@@ -98,7 +98,7 @@ Nach Änderung an `blocklist.json` im Actions-Tab `step = reblock` starten, dami
 
 ```
 npm install
-npm test            # 35 Tests (Sperrliste, Parser, Generator, Einkauf, Datum)
+npm test            # 42 Tests (Sperrliste, Parser, Generator, Einkauf, Datum)
 npx wrangler dev    # lokal; .dev.vars mit APP_PASSWORD und SESSION_SECRET anlegen
 ```
 
@@ -110,3 +110,14 @@ npx wrangler dev    # lokal; .dev.vars mit APP_PASSWORD und SESSION_SECRET anleg
 - **PDF**: Button „PDF / Drucken“ in der App (Druckdialog → „Als PDF speichern“). Jeden Freitag erzeugt GitHub Actions zusätzlich ein PDF (Plan, Vorbereitung, Einkaufsliste), hängt es als Artefakt an den Lauf und schickt es per Mail, wenn die Secrets `RESEND_API_KEY` und `MAIL_TO` (optional `MAIL_FROM`) gesetzt sind. Ohne Domain kann der Resend-Testabsender nur an die eigene Konto-Adresse senden.
 - **Datenbank-Migration**: Einmalig `migrations/0002_firma.sql` in der D1-Konsole ausführen.
 - Manuell auslösen: Actions → Wochenplan → Run workflow → `step = pdf`.
+
+## Meal Prep
+- **Frühstück (immer süß), Mittagessen und Firma-Gerichte** müssen meal-prep-tauglich sein (Eintopf, Suppe, Curry, Auflauf, Lasagne, Chili, Bowl, Wrap, Pfanne, Pasta …, mind. 3 Tage haltbar). Schnitzel, Steak, Gebratenes, Pfannkuchen, Risotto, Gnocchi, Spätzle u. Ä. sind für Mittag/Firma ausgeschlossen. Das Abendessen (Do–So) wird frisch gekocht und ist davon nicht betroffen.
+- **Import**: URLs mit Meal-Prep-Begriffen im Titel (Eintopf, Suppe, Curry, Auflauf, Bowl, Wrap, Frikadelle, „meal prep“ …) werden zuerst abgerufen.
+- Nach dem Hochladen: Workflow `reblock` ausführen (verschärft die vorhandenen Rezepte), dann ein paar Mal `import`, danach `plan` mit „force“.
+- **Frühstück** zum Vorbereiten: Overnight Oats, Bircher, Chia, Granola, Müsli, Porridge, Milchreis, Joghurt-\/Quarkspeisen, Muffins, Bananenbrot, Pancakes\/Waffeln. Ausgeschlossen: French Toast, Smoothies, Rührei, Schmarrn, Crêpes u. Ä.
+- **Meal-Prep-Übersichtsseiten** (`seedPages` in `config/sources.json`: lecker „Meal Prep“/„Frühstück“, ALDI SÜD „Gerichte zum Vorkochen“, REWE „Meal-Prepping“): Die dort verlinkten Rezepte werden beim Import als Allererstes geholt.
+- **Eigene Rezepte** (Instagram, YouTube, Blogs, Familienrezepte): in `config/manual-recipes.json` eintragen (url, title, servings, minutes, ingredients, optional steps und `slots` B/L/D/F). Der Schritt `import` lädt sie in die Datenbank, `reblock` lässt ihre Zuordnung unangetastet. Beispiel steht im Feld `_beispiel`.
+- **Reiter „Rezepte“ in der App**: eigene Rezepte direkt eintragen (Titel, optional Link zu Instagram/YouTube/Blog, Portionen, Minuten, Zutaten eine pro Zeile, Mahlzeiten Frühstück/Mittag/Abend/Firma). Sperrliste wird geprüft, eigene Rezepte werden bevorzugt eingeplant und lassen sich dort wieder löschen. `reblock` ändert sie nicht.
+- **Link statt Abtippen**: Im Reiter „Rezepte“ Link einfügen und „Auslesen“. Gelesen werden die Rezeptdaten von Blogs/Rezeptseiten (schema.org), bei YouTube die Videobeschreibung, bei Instagram die Beitragsbeschreibung (klappt dort oft nicht – dann den Beschreibungstext ins Textfeld kopieren). Titel, Portionen, Zeit und Zutaten werden eingetragen und können korrigiert werden.
+- **Ersatzzutaten**: Steht eine gesperrte Zutat (z. B. Pilze, Feta, Kichererbsen) im Rezept, schlägt die App passenden Ersatz mit gleicher Menge vor (z. B. 300 g Champignons → 300 g Zucchini / Aubergine / Räuchertofu) oder lässt die Zutat weg. Die Auswahl ersetzt die Zeile; gespeichert wird erst ohne gesperrte Zutaten. Ersatzlisten stehen in `src/lib/substitutes.js`.
