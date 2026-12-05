@@ -50,6 +50,21 @@ export function ingredientsFromText(text, { requireHead = false } = {}) {
   return lines.filter((l) => QTY.test(l) && l.length < 90).map(stripBullet);
 }
 
+const STEP_HEAD = /^\s*[^\p{L}]*(zubereitung|anleitung|so geht'?s?|schritte|methode|directions|instructions|zubereitungsschritte)\b/iu;
+
+/** Zubereitungsschritte aus freiem Text (Abschnitt nach „Zubereitung“ o. Ä.) */
+export function stepsFromText(text) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const i = lines.findIndex((l) => STEP_HEAD.test(l) && l.length < 60);
+  if (i < 0) return [];
+  return lines
+    .slice(i + 1)
+    .filter((l) => !/^#/.test(l))
+    .map((l) => stripBullet(l).replace(/^(?:schritt\s*)?\d+[.)]\s*/iu, '').trim())
+    .filter((l) => l.length > 2)
+    .slice(0, 40);
+}
+
 /** Titel aus der ersten sinnvollen Zeile eines Beschreibungstextes; sonst aus der ersten Zutat */
 export function titleFromText(text, ingredients = []) {
   const lines = String(text || '').replace(/\r/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
@@ -134,7 +149,10 @@ function microdataIngredients(html) {
 /** → { title, servings, minutes, ingredients[], how } oder null */
 export function extractFromHtml(html, link = '') {
   const rec = findRecipes(extractJsonLd(html)).map(normalizeRecipe).find(Boolean);
-  if (rec) return { title: rec.title, servings: rec.servings, minutes: rec.minutes, ingredients: rec.ingredients, how: 'Rezeptdaten der Seite' };
+  if (rec) {
+    const steps = String(rec.instructions || '').split('\n').map((x) => x.replace(/\s+/g, ' ').trim()).filter((x) => x.length > 2).slice(0, 40);
+    return { title: rec.title, servings: rec.servings, minutes: rec.minutes, ingredients: rec.ingredients, steps, how: 'Rezeptdaten der Seite' };
+  }
 
   const pageTitle = decodeEntities(meta(html, 'og:title') || (html.match(/<title[^>]*>([^<]*)<\/title>/i) || [])[1] || '')
     .replace(/\s*[-|–•]\s*(YouTube|Instagram|TikTok|Facebook)\b.*$/i, '')
@@ -155,7 +173,7 @@ export function extractFromHtml(html, link = '') {
   const fromDesc = ingredientsFromText(desc);
   if (fromDesc.length >= 2) {
     const title = insta ? titleFromText(desc, fromDesc) : cleanTitle || titleFromText(desc, fromDesc);
-    return { title, servings: null, minutes: null, ingredients: fromDesc, how: yt ? 'Videobeschreibung' : insta ? 'Instagram-Beschreibung' : 'Seitenbeschreibung' };
+    return { title, servings: null, minutes: null, ingredients: fromDesc, steps: stepsFromText(desc), how: yt ? 'Videobeschreibung' : insta ? 'Instagram-Beschreibung' : 'Seitenbeschreibung' };
   }
 
   // Seitentext mit Abschnitt "Zutaten"

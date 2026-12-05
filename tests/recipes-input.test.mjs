@@ -79,3 +79,32 @@ test('Seite ohne JSON-LD: Microdata und Seitentext', () => {
   assert.deepEqual(r2.ingredients, ['500 g Rindfleisch', '2 Paprika']);
   assert.equal(htmlToText('<p>a</p><p>b</p>'), 'a\nb');
 });
+
+import { parseAiRecipe, readRecipeWithAi } from '../src/lib/ai.js';
+import { stepsFromText } from '../src/lib/extract.js';
+
+test('KI-Antwort wird robust gelesen und begrenzt', () => {
+  const raw = '```json\n{"title":"Linsen-Dal","servings":4,"minutes":30,"ingredients":["200 g rote Linsen","1 Dose Kokosmilch"],"steps":["Linsen kochen.","Kokosmilch zugeben."]}\n```';
+  const r = parseAiRecipe({ response: raw });
+  assert.equal(r.title, 'Linsen-Dal');
+  assert.equal(r.ingredients.length, 2);
+  assert.equal(r.steps.length, 2);
+  assert.deepEqual(parseAiRecipe({ choices: [{ message: { content: raw } }] }).ingredients.length, 2);
+  assert.equal(parseAiRecipe({ response: { title: 'x', ingredients: ['nur eine'] } }), null);
+  assert.equal(parseAiRecipe({ response: 'kein json' }), null);
+  assert.equal(parseAiRecipe({ response: { ingredients: ['a', 'b'], servings: 99, minutes: -5 } }).servings, 12);
+});
+
+test('KI-Aufruf: Bilder gehen als image_url, ohne Binding gibt es eine klare Meldung', async () => {
+  let seen;
+  const env = { AI: { run: async (model, input) => { seen = { model, input }; return { response: '{"title":"T","ingredients":["1 Ei","2 g Salz"],"steps":["Braten."]}' }; } } };
+  const r = await readRecipeWithAi(env, { images: ['data:image/jpeg;base64,AAAA'] });
+  assert.equal(r.title, 'T');
+  assert.equal(seen.model, '@cf/meta/llama-4-scout-17b-16e-instruct');
+  assert.equal(seen.input.messages[1].content[1].type, 'image_url');
+  await assert.rejects(() => readRecipeWithAi({}, { text: 'x' }), /nicht eingerichtet/);
+});
+
+test('Schritte aus Text', () => {
+  assert.deepEqual(stepsFromText('Zutaten:\n1 Ei\n\nZubereitung:\n1. Pfanne erhitzen\n2) Ei braten\n#lecker'), ['Pfanne erhitzen', 'Ei braten']);
+});

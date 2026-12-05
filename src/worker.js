@@ -6,7 +6,8 @@ import { compileBlocklist, checkRecipe } from './lib/blocklist.js';
 import { classifyRecipe, rawContext } from './lib/classify.js';
 import { parseIngredient } from './lib/ingredients.js';
 import { flagLines } from './lib/substitutes.js';
-import { extractFromHtml, ingredientsFromText, titleFromText, instagramEmbedUrl } from './lib/extract.js';
+import { extractFromHtml, ingredientsFromText, stepsFromText, titleFromText, instagramEmbedUrl } from './lib/extract.js';
+import { readRecipeWithAi } from './lib/ai.js';
 import { isValidISO, weekdayIndex, planningWeek } from './lib/dates.js';
 
 const enc = new TextEncoder();
@@ -349,9 +350,27 @@ async function handleApi(request, env, url) {
     const b = await readBody(request);
     const link = String(b.url || '').trim();
     const text = String(b.text || '').trim();
+    const images = (Array.isArray(b.images) ? b.images : []).filter((x) => typeof x === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(x)).slice(0, 3);
+    if (images.some((x) => x.length > 2500000)) return fail(413, 'Ein Bild ist zu groß. Bitte ein kleineres Foto oder einen Screenshot verwenden.');
     let found = null;
     let note = '';
-    if (link) {
+    const viaAi = async (opts) => {
+      try {
+        const r = await readRecipeWithAi(env, opts);
+        return r ? { ...r, how: opts.images?.length ? 'Foto (KI gelesen – bitte prüfen)' : 'Text (KI gelesen – bitte prüfen)' } : null;
+      } catch (e) {
+        console.error('AI', e);
+        note = /limit|quota|neurons|capacity|exceeded/i.test(String(e.message)) ? 'Das KI-Tageskontingent ist aufgebraucht – morgen wieder verfügbar.' : `KI-Fehler: ${e.message}`;
+        return null;
+      }
+    };
+    if (images.length) {
+      found = await viaAi({ images, text });
+      if (!found) {
+        return json({ ok: false, title: '', message: `${note ? note + ' ' : ''}Auf den Bildern konnte kein Rezept gelesen werden. Bitte ein schärferes Foto oder Screenshot versuchen (Zutaten und Schritte gut lesbar).` });
+      }
+    }
+    if (!found && link) {
       let u;
       try {
         u = new URL(link);
@@ -387,7 +406,12 @@ async function handleApi(request, env, url) {
     }
     if ((!found || found.ingredients.length < 2) && text) {
       const ing = ingredientsFromText(text);
-      found = { title: found?.title || titleFromText(text, ing), servings: found?.servings ?? null, minutes: found?.minutes ?? null, ingredients: ing, how: 'eingefügter Text' };
+      if (ing.length >= 2) {
+        found = { title: found?.title || titleFromText(text, ing), servings: found?.servings ?? null, minutes: found?.minutes ?? null, ingredients: ing, steps: stepsFromText(text), how: 'eingefügter Text' };
+      } else if (env.AI) {
+        const ai = await viaAi({ text });
+        if (ai) found = { ...ai, title: ai.title || found?.title || titleFromText(text, ai.ingredients) };
+      }
     }
     if (!found || found.ingredients.length < 2) {
       return json({
@@ -399,7 +423,7 @@ async function handleApi(request, env, url) {
     const lines = found.ingredients.slice(0, 60);
     if (!found.title) found.title = titleFromText(text, lines);
     const flagged = flagLines(lines, rawContext(found.title, []), compileBlocklist(blocklistConfig));
-    return json({ ok: true, title: found.title, servings: found.servings, minutes: found.minutes, ingredients: lines, flagged, how: found.how });
+    return json({ ok: true, title: found.title, servings: found.servings, minutes: found.minutes, ingredients: lines, steps: found.steps || [], flagged, how: found.how });
   }
 
   if (path === '/api/recipes/manual' && method === 'POST') {
@@ -448,7 +472,30 @@ async function handleApi(request, env, url) {
         cls.cost, cls.protein, cls.dtype, cls.leftover_ok, has('F'), rawContext(title, []) ? 1 : 0, 0, 1, new Date().toISOString(),
       )
       .run();
-    return json({ ok: true, id: res.meta.last_row_id });
+    const newId = res.meta.last_row_id;
+    const steps = (Array.isArray(b.steps) ? b.steps : String(b.steps || '').split('\n'))
+      .map((x) => String(x).replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .slice(0, 40);
+    let stepsSaved = true;
+    if (steps.length) {
+      try {
+        await env.DB.prepare('INSERT OR REPLACE INTO recipe_steps (recipe_id, steps) VALUES (?, ?)').bind(newId, JSON.stringify(steps)).run();
+      } catch {
+        stepsSaved = false; // Tabelle fehlt: Migration 0003 noch nicht ausgeführt
+      }
+    }
+    return json({ ok: true, id: newId, steps_saved: stepsSaved });
+  }
+
+  if ((m = path.match(/^\/api\/recipes\/(\d+)\/steps$/)) && method === 'GET') {
+    let row = null;
+    try {
+      row = await env.DB.prepare('SELECT steps FROM recipe_steps WHERE recipe_id = ?').bind(Number(m[1])).first();
+    } catch {
+      row = null;
+    }
+    return json({ steps: row ? JSON.parse(row.steps) : [] });
   }
 
   if ((m = path.match(/^\/api\/recipes\/(\d+)$/)) && method === 'DELETE') {
@@ -457,6 +504,9 @@ async function handleApi(request, env, url) {
     if (!r) return fail(404, 'Eigenes Rezept nicht gefunden.');
     await env.DB.prepare('DELETE FROM plan_items WHERE recipe_id = ?').bind(id).run();
     await env.DB.prepare('DELETE FROM recipes WHERE id = ?').bind(id).run();
+    try {
+      await env.DB.prepare('DELETE FROM recipe_steps WHERE recipe_id = ?').bind(id).run();
+    } catch { /* Tabelle noch nicht angelegt */ }
     return json({ ok: true });
   }
 

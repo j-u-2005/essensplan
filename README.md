@@ -98,7 +98,7 @@ Nach Änderung an `blocklist.json` im Actions-Tab `step = reblock` starten, dami
 
 ```
 npm install
-npm test            # 46 Tests (Sperrliste, Parser, Generator, Einkauf, Datum)
+npm test            # 49 Tests (Sperrliste, Parser, Generator, Einkauf, Datum)
 npx wrangler dev    # lokal; .dev.vars mit APP_PASSWORD und SESSION_SECRET anlegen
 ```
 
@@ -123,3 +123,10 @@ npx wrangler dev    # lokal; .dev.vars mit APP_PASSWORD und SESSION_SECRET anleg
 - **Ersatzzutaten**: Steht eine gesperrte Zutat (z. B. Pilze, Feta, Kichererbsen) im Rezept, schlägt die App passenden Ersatz mit gleicher Menge vor (z. B. 300 g Champignons → 300 g Zucchini / Aubergine / Räuchertofu) oder lässt die Zutat weg. Die Auswahl ersetzt die Zeile; gespeichert wird erst ohne gesperrte Zutaten. Ersatzlisten stehen in `src/lib/substitutes.js`.
 - **Name automatisch**: Er kommt aus der Seite (Rezepttitel, Videotitel) oder – bei eingefügtem Text/Instagram-Beschreibung – aus der ersten sinnvollen Zeile (ohne Emojis, Hashtags, Links). Gibt es keine, heißt das Rezept „Rezept mit <erste Zutat>“. Das Namensfeld bleibt editierbar.
 - **Beliebige Seiten**: Gelesen werden schema.org-Rezeptdaten (JSON-LD und Microdata), YouTube-/Seitenbeschreibungen und Seitentext mit Abschnitt „Zutaten“.
+
+## Rezepte per Link, Foto oder Text (mit KI zum Lesen)
+- **Wo**: Reiter „Rezepte“ und – für einen bestimmten Platz im Plan – im Bearbeiten-Dialog unter „Eigenes Rezept für diesen Platz“. Dort das Rezept per **Link**, **Foto/Screenshot** (bis 3 Bilder) oder **Text** einlesen, prüfen, speichern; im Plan wird es direkt an dieser Stelle eingesetzt.
+- **KI (Cloudflare Workers AI, Binding `AI`)** wird nur zum *Lesen* verwendet: Fotos/Screenshots und unstrukturierter Text werden in Titel, Zutaten und Schritte übertragen. Sie erfindet keine Gerichte (Prompt: nur übernehmen, was dasteht). Standardmodell `@cf/meta/llama-4-scout-17b-16e-instruct`, per Variable `AI_MODEL` änderbar. Kostenlos bis 10.000 Neurons/Tag, danach Fehlermeldung bis 00:00 UTC.
+- **Zutaten → Einkaufsliste**: Die Zutaten werden wie bei importierten Rezepten gespeichert und erscheinen automatisch in Einkauf, Vorbereitung und PDF.
+- **Schritte** liegen in der Tabelle `recipe_steps` (Migration `0003_steps.sql`, idempotent) und sind im Rezepte-Reiter sowie im Bearbeiten-Dialog unter „Zubereitung“ einsehbar.
+- **Einrichtung**: In `wrangler.jsonc` die Zeile `"ai": { "binding": "AI" },` ergänzen und die SQL aus `migrations/0003_steps.sql` einmal in der D1-Konsole ausführen.

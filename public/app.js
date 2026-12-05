@@ -249,6 +249,10 @@ function openEditor(item) {
       <div class="inline"><input class="field" id="q" placeholder="Suchbegriff (mind. 2 Zeichen)"><button class="ghost" id="doSearch">Suchen</button></div>
       <div id="results"></div>
 
+      <h4>Eigenes Rezept für diesen Platz</h4>
+      <details class="own"><summary>Per Link, Foto oder Text einfügen</summary><div id="ownrecipe"></div></details>
+      ${item.recipe_id ? '<details class="stepsbox" id="curSteps"><summary>Zubereitung dieses Rezepts</summary><ol class="steps"><li>Lade …</li></ol></details>' : ''}
+
       <h4>Eigener Eintrag</h4>
       <div class="inline"><input class="field" id="custom" maxlength="120" placeholder="z. B. Brot mit Frischkäse"><button class="ghost" id="setCustom">Setzen</button></div>
 
@@ -308,120 +312,183 @@ function openEditor(item) {
   $('#doSearch').onclick = search;
   $('#q').addEventListener('keydown', (e) => { if (e.key === 'Enter') search(); });
 
+  const own = $('details.own', dlg);
+  own.addEventListener('toggle', () => {
+    if (own.open && !$('#ownrecipe').dataset.ready) {
+      $('#ownrecipe').dataset.ready = '1';
+      mountRecipeEditor($('#ownrecipe'), { fixedSlots: SLOT_CODE[item.slot] || 'L', submitLabel: 'Speichern und hier einsetzen', onSaved: (id) => put({ recipe_id: id }, 'Eigenes Rezept eingesetzt') });
+    }
+  });
+  const cur = $('#curSteps');
+  cur?.addEventListener('toggle', async () => {
+    if (!cur.open || cur.dataset.loaded) return;
+    cur.dataset.loaded = '1';
+    try {
+      const { steps } = await api(`/api/recipes/${item.recipe_id}/steps`);
+      cur.querySelector('ol').innerHTML = steps.length ? steps.map((x) => `<li>${esc(x)}</li>`).join('') : '<li class="hint">Zu diesem Rezept sind keine Schritte gespeichert – bitte über „ansehen“ den Link öffnen.</li>';
+    } catch (err) { cur.querySelector('ol').innerHTML = `<li>${esc(err.message)}</li>`; }
+  });
+
   api(`/api/items/${item.id}/candidates`).then(({ candidates }) => {
     $('#cands').innerHTML = pickList(candidates);
     bindPicks($('#cands'));
   }).catch((e) => { $('#cands').innerHTML = `<p class="hint">${esc(e.message)}</p>`; });
 }
 
-// ---------- Eigene Rezepte ----------
-async function renderRecipes(main) {
-  const { recipes } = await api('/api/recipes/manual');
-  const slotNames = (r) => [r.s_breakfast && 'Frühstück', r.s_lunch && 'Mittag', r.s_dinner && 'Abend', r.s_firma && 'Firma'].filter(Boolean).join(', ');
-  main.innerHTML = `
-    <section class="card">
-      <h2>Rezept per Link oder Text übernehmen</h2>
-      <p class="hint">Link einfügen (jede Rezeptseite, Blog, YouTube, Instagram) – Name und Zutaten werden automatisch gelesen. Klappt der Link nicht (bei Instagram manchmal), einfach die Beschreibung in das Textfeld kopieren: Der Name wird daraus automatisch erkannt.</p>
-      <label class="lbl">Link<input class="field" id="r_url" inputmode="url" placeholder="https://…"></label>
-      <label class="lbl">Text (optional, z. B. Beschreibung kopiert)<textarea class="field" id="r_text" rows="3" placeholder="Zutaten: …"></textarea></label>
-      <div class="actions"><button class="primary" id="analyze">Auslesen</button></div>
-      <p class="hint" id="analyzeMsg"></p>
-    </section>
-    <section class="card">
-      <h2>Rezept prüfen und speichern</h2>
-      <div id="flags"></div>
-      <form id="rform" class="rform">
-        <label>Titel<input class="field" id="r_title" maxlength="140" required placeholder="z. B. Hähnchen-Reis-Pfanne"></label>
-        <div class="inline">
-          <label>Portionen<input class="field" id="r_srv" type="number" min="1" max="12" value="4"></label>
-          <label>Minuten<input class="field" id="r_min" type="number" min="5" max="600" value="30"></label>
-        </div>
-        <label>Zutaten (eine pro Zeile, mit Menge)<textarea class="field" id="r_ing" rows="8" required placeholder="500 g Hähnchenbrust&#10;300 g Reis&#10;1 Zucchini&#10;2 EL Öl"></textarea></label>
-        <fieldset class="slots"><legend>Passt zu</legend>
-          <label><input type="checkbox" value="B"> 🥣 Frühstück</label>
-          <label><input type="checkbox" value="L" checked> 🍱 Mittag</label>
-          <label><input type="checkbox" value="D"> 🍽️ Abend</label>
-          <label><input type="checkbox" value="F"> 🏢 Firma</label>
-        </fieldset>
-        <div class="actions"><button class="primary" type="submit">Speichern</button></div>
-      </form>
-    </section>
-    <section class="card">
-      <h2>Meine Rezepte (${recipes.length})</h2>
-      ${recipes.length ? recipes.map((r) => `<div class="cand">
-          <div class="thumb"></div>
-          <div><div class="t">${/^https?:/.test(r.url) ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a>` : esc(r.title)}</div>
-          <div class="m">${r.servings} Portionen · ${r.minutes} min · ${esc(slotNames(r))}</div></div>
-          <button class="ghost danger" data-del="${r.id}" aria-label="Rezept löschen">🗑️</button></div>`).join('') : '<p class="hint">Noch keine eigenen Rezepte.</p>'}
-    </section>`;
+// ---------- Eigene Rezepte (Link, Foto, Text) ----------
+const SLOT_CODE = { breakfast: 'B', lunch: 'L', dinner: 'D', firma: 'F' };
 
-  // Zutaten, die auf der Sperrliste stehen: Ersatz vorschlagen, Auswahl ersetzt die Zeile im Textfeld
+/** Foto → verkleinertes JPEG als Data-URL (hält die Anfrage klein, Text bleibt lesbar) */
+async function fileToDataUrl(file, max = 1600) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k);
+  c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+
+/**
+ * Formular „Rezept aus Link / Foto / Text“. opts.fixedSlots: feste Mahlzeit (z. B. 'L') statt Auswahl,
+ * opts.onSaved(id): wird nach dem Speichern aufgerufen.
+ */
+function mountRecipeEditor(root, opts = {}) {
+  const q = (sel) => $(sel, root);
+  const fixed = opts.fixedSlots || null;
+  const images = [];
+  root.innerHTML = `
+    <div class="rimport">
+      <p class="hint">Link einfügen <strong>oder</strong> Foto/Screenshot hochladen <strong>oder</strong> Text kopieren – Name, Zutaten und Schritte werden gelesen.</p>
+      <label class="lbl">Link (jede Rezeptseite, Blog, YouTube, Instagram)<input class="field" data-f="url" inputmode="url" placeholder="https://…"></label>
+      <label class="lbl">Foto / Screenshot (Zutaten und Schritte, auch mehrere)
+        <input class="field" data-f="files" type="file" accept="image/*" multiple>
+      </label>
+      <div class="thumbs" data-f="thumbs"></div>
+      <label class="lbl">Text (optional, z. B. Beschreibung kopiert)<textarea class="field" data-f="text" rows="3" placeholder="Zutaten: …"></textarea></label>
+      <div class="actions"><button class="primary" type="button" data-f="analyze">Auslesen</button></div>
+      <p class="hint" data-f="msg"></p>
+    </div>
+    <div data-f="flags"></div>
+    <form class="rform" data-f="form">
+      <label>Titel<input class="field" data-f="title" maxlength="140" required placeholder="z. B. Hähnchen-Reis-Pfanne"></label>
+      <div class="inline">
+        <label>Portionen<input class="field" data-f="srv" type="number" min="1" max="12" value="4"></label>
+        <label>Minuten<input class="field" data-f="min" type="number" min="5" max="600" value="30"></label>
+      </div>
+      <label>Zutaten (eine pro Zeile, mit Menge) – landen in der Einkaufsliste<textarea class="field" data-f="ing" rows="8" required placeholder="500 g Hähnchenbrust&#10;300 g Reis&#10;1 Zucchini"></textarea></label>
+      <label>Zubereitung (ein Schritt pro Zeile)<textarea class="field" data-f="steps" rows="5" placeholder="Reis kochen.&#10;Hähnchen anbraten …"></textarea></label>
+      ${fixed ? '' : `<fieldset class="slots"><legend>Passt zu</legend>
+        <label><input type="checkbox" value="B"> 🥣 Frühstück</label>
+        <label><input type="checkbox" value="L" checked> 🍱 Mittag</label>
+        <label><input type="checkbox" value="D"> 🍽️ Abend</label>
+        <label><input type="checkbox" value="F"> 🏢 Firma</label></fieldset>`}
+      <div class="actions"><button class="primary" type="submit">${opts.submitLabel || 'Speichern'}</button></div>
+    </form>`;
+  const f = (n) => root.querySelector(`[data-f="${n}"]`);
+
   const showFlags = (flagged) => {
-    const box = $('#flags');
+    const box = f('flags');
     if (!flagged || !flagged.length) { box.innerHTML = ''; return; }
     box.innerHTML = `<div class="warnbox"><strong>Diese Zutaten magst du nicht – Ersatz wählen:</strong>
-      ${flagged.map((f, i) => `<div class="flag">
-        <div><span class="bad">${esc(f.line)}</span> <small>(${esc(f.labels.join(', '))})</small></div>
+      ${flagged.map((x, i) => `<div class="flag">
+        <div><span class="bad">${esc(x.line)}</span> <small>(${esc(x.labels.join(', '))})</small></div>
         <select class="field" data-flag="${i}">
           <option value="">Ersatz wählen …</option>
-          ${f.options.map((o, j) => `<option value="${j}">${o.line ? `Ersatz: ${esc(o.line)}` : 'Zutat weglassen'}</option>`).join('')}
+          ${x.options.map((o, j) => `<option value="${j}">${o.line ? `Ersatz: ${esc(o.line)}` : 'Zutat weglassen'}</option>`).join('')}
         </select></div>`).join('')}
     </div>`;
     box.querySelectorAll('select[data-flag]').forEach((sel) => (sel.onchange = () => {
       if (sel.value === '') return;
-      const f = flagged[Number(sel.dataset.flag)];
-      const opt = f.options[Number(sel.value)];
-      const ta = $('#r_ing');
-      const lines = ta.value.split('\n');
-      const idx = lines.findIndex((l) => l.trim() === f.line.trim());
+      const x = flagged[Number(sel.dataset.flag)];
+      const opt = x.options[Number(sel.value)];
+      const lines = f('ing').value.split('\n');
+      const idx = lines.findIndex((l) => l.trim() === x.line.trim());
       if (idx >= 0) {
         if (opt.line) lines[idx] = opt.line; else lines.splice(idx, 1);
-        ta.value = lines.join('\n');
+        f('ing').value = lines.join('\n');
         sel.closest('.flag').classList.add('done');
         toast(opt.line ? 'Zutat ersetzt' : 'Zutat entfernt');
       }
     }));
   };
 
-  $('#analyze').onclick = async () => {
-    const url = $('#r_url').value.trim();
-    const text = $('#r_text').value.trim();
-    if (!url && !text) { toast('Bitte Link oder Text einfügen'); return; }
-    $('#analyzeMsg').textContent = 'Lese …';
-    try {
-      const r = await api('/api/recipes/analyze', { method: 'POST', body: { url, text } });
-      const titleEl = $('#r_title');
-      const setTitle = (t) => { if (t && (!titleEl.value || titleEl.dataset.auto === titleEl.value)) { titleEl.value = t; titleEl.dataset.auto = t; } };
-      if (!r.ok) {
-        $('#analyzeMsg').textContent = r.message;
-        setTitle(r.title);
-        return;
-      }
-      $('#analyzeMsg').textContent = `Gelesen aus: ${r.how}. Bitte Titel, Portionen und Mahlzeiten prüfen.`;
-      setTitle(r.title);
-      if (r.servings) $('#r_srv').value = r.servings;
-      if (r.minutes) $('#r_min').value = Math.min(600, r.minutes);
-      $('#r_ing').value = r.ingredients.join('\n');
-      showFlags(r.flagged);
-      $('#rform').scrollIntoView({ behavior: 'smooth', block: 'start' });
-    } catch (err) { $('#analyzeMsg').textContent = err.message; }
+  const drawThumbs = () => {
+    f('thumbs').innerHTML = images.map((u, i) => `<span class="th"><img src="${u}" alt="Foto ${i + 1}"><button type="button" data-rm="${i}" aria-label="Foto entfernen">✕</button></span>`).join('');
+    f('thumbs').querySelectorAll('[data-rm]').forEach((bt) => (bt.onclick = () => { images.splice(Number(bt.dataset.rm), 1); drawThumbs(); }));
+  };
+  f('files').onchange = async () => {
+    for (const file of [...f('files').files]) {
+      if (images.length >= 3) { toast('Maximal 3 Bilder'); break; }
+      try { images.push(await fileToDataUrl(file)); } catch { toast('Bild konnte nicht gelesen werden'); }
+    }
+    f('files').value = '';
+    drawThumbs();
   };
 
-  $('#rform').onsubmit = async (e) => {
-    e.preventDefault();
-    const slots = [...document.querySelectorAll('.slots input:checked')].map((i) => i.value).join('');
+  f('analyze').onclick = async () => {
+    const url = f('url').value.trim();
+    const text = f('text').value.trim();
+    if (!url && !text && !images.length) { toast('Bitte Link, Foto oder Text angeben'); return; }
+    f('msg').textContent = images.length ? 'Lese Bild … (kann bis zu 30 Sekunden dauern)' : 'Lese …';
+    f('analyze').disabled = true;
     try {
-      await api('/api/recipes/manual', {
+      const r = await api('/api/recipes/analyze', { method: 'POST', body: { url, text, images } });
+      const titleEl = f('title');
+      const setTitle = (t) => { if (t && (!titleEl.value || titleEl.dataset.auto === titleEl.value)) { titleEl.value = t; titleEl.dataset.auto = t; } };
+      if (!r.ok) { f('msg').textContent = r.message; setTitle(r.title); return; }
+      f('msg').textContent = `Gelesen aus: ${r.how}. Bitte Titel, Portionen, Zutaten und Schritte prüfen.`;
+      setTitle(r.title);
+      if (r.servings) f('srv').value = r.servings;
+      if (r.minutes) f('min').value = Math.min(600, r.minutes);
+      f('ing').value = r.ingredients.join('\n');
+      f('steps').value = (r.steps || []).join('\n');
+      showFlags(r.flagged);
+      f('form').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } catch (err) { f('msg').textContent = err.message; } finally { f('analyze').disabled = false; }
+  };
+
+  f('form').onsubmit = async (e) => {
+    e.preventDefault();
+    const slots = fixed || [...root.querySelectorAll('.slots input:checked')].map((i) => i.value).join('');
+    try {
+      const r = await api('/api/recipes/manual', {
         method: 'POST',
-        body: { title: $('#r_title').value, url: $('#r_url').value.trim(), servings: Number($('#r_srv').value), minutes: Number($('#r_min').value), ingredients: $('#r_ing').value, slots },
+        body: { title: f('title').value, url: f('url').value.trim(), servings: Number(f('srv').value), minutes: Number(f('min').value), ingredients: f('ing').value, steps: f('steps').value, slots },
       });
-      toast('Rezept gespeichert');
-      await renderRecipes(main);
+      if (r.steps_saved === false) toast('Rezept gespeichert, aber die Schritte nicht (Migration 0003 fehlt)');
+      else toast('Rezept gespeichert');
+      await opts.onSaved?.(r.id);
     } catch (err) {
       if (err.data?.flagged?.length) showFlags(err.data.flagged);
       fail(err);
     }
   };
+}
+
+async function renderRecipes(main) {
+  const { recipes } = await api('/api/recipes/manual');
+  const slotNames = (r) => [r.s_breakfast && 'Frühstück', r.s_lunch && 'Mittag', r.s_dinner && 'Abend', r.s_firma && 'Firma'].filter(Boolean).join(', ');
+  main.innerHTML = `
+    <section class="card"><h2>Eigenes Rezept hinzufügen</h2><div id="rbox"></div></section>
+    <section class="card">
+      <h2>Meine Rezepte (${recipes.length})</h2>
+      ${recipes.length ? recipes.map((r) => `<div class="cand">
+          <div class="thumb"></div>
+          <div><div class="t">${/^https?:/.test(r.url) ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title)}</a>` : esc(r.title)}</div>
+          <div class="m">${r.servings} Portionen · ${r.minutes} min · ${esc(slotNames(r))}</div>
+          <details class="stepsbox" data-steps="${r.id}"><summary>Zubereitung</summary><ol class="steps"><li>Lade …</li></ol></details></div>
+          <button class="ghost danger" data-del="${r.id}" aria-label="Rezept löschen">🗑️</button></div>`).join('') : '<p class="hint">Noch keine eigenen Rezepte.</p>'}
+    </section>`;
+  mountRecipeEditor($('#rbox'), { onSaved: () => renderRecipes(main) });
+  main.querySelectorAll('details[data-steps]').forEach((d) => d.addEventListener('toggle', async () => {
+    if (!d.open || d.dataset.loaded) return;
+    d.dataset.loaded = '1';
+    try {
+      const { steps } = await api(`/api/recipes/${d.dataset.steps}/steps`);
+      d.querySelector('ol').innerHTML = steps.length ? steps.map((x) => `<li>${esc(x)}</li>`).join('') : '<li class="hint">Keine Schritte gespeichert.</li>';
+    } catch (err) { d.querySelector('ol').innerHTML = `<li>${esc(err.message)}</li>`; }
+  }));
   main.querySelectorAll('[data-del]').forEach((b) => (b.onclick = async () => {
     if (!confirm('Dieses Rezept löschen? Es wird auch aus allen Plänen entfernt.')) return;
     try { await api(`/api/recipes/${b.dataset.del}`, { method: 'DELETE' }); toast('Gelöscht'); await renderRecipes(main); } catch (err) { fail(err); }

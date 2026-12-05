@@ -83,7 +83,7 @@ function imageUrl(img) {
 function instructionText(ins) {
   if (!ins) return '';
   if (typeof ins === 'string') return decodeEntities(ins.replace(/<[^>]+>/g, ' '));
-  if (Array.isArray(ins)) return ins.map(instructionText).join(' ');
+  if (Array.isArray(ins)) return ins.map(instructionText).join('\n');
   if (typeof ins === 'object') {
     if (ins.itemListElement) return instructionText(ins.itemListElement);
     return instructionText(ins.text ?? ins.name ?? '');
