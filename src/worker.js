@@ -7,7 +7,7 @@ import { classifyRecipe, rawContext } from './lib/classify.js';
 import { parseIngredient } from './lib/ingredients.js';
 import { flagLines } from './lib/substitutes.js';
 import { extractFromHtml, ingredientsFromText, stepsFromText, titleFromText, instagramEmbedUrl } from './lib/extract.js';
-import { readRecipeWithAi } from './lib/ai.js';
+import { readRecipeWithAi, transcribeAudio } from './lib/ai.js';
 import { isValidISO, weekdayIndex, planningWeek } from './lib/dates.js';
 
 const enc = new TextEncoder();
@@ -350,24 +350,35 @@ async function handleApi(request, env, url) {
     const b = await readBody(request);
     const link = String(b.url || '').trim();
     const text = String(b.text || '').trim();
-    const images = (Array.isArray(b.images) ? b.images : []).filter((x) => typeof x === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(x)).slice(0, 3);
+    const images = (Array.isArray(b.images) ? b.images : []).filter((x) => typeof x === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(x)).slice(0, 6);
+    const audio = typeof b.audio === 'string' && /^data:audio\/wav;base64,/.test(b.audio) && b.audio.length < 14000000 ? b.audio.split(',')[1] : '';
     if (images.some((x) => x.length > 2500000)) return fail(413, 'Ein Bild ist zu groß. Bitte ein kleineres Foto oder einen Screenshot verwenden.');
     let found = null;
     let note = '';
     const viaAi = async (opts) => {
       try {
         const r = await readRecipeWithAi(env, opts);
-        return r ? { ...r, how: opts.images?.length ? 'Foto (KI gelesen – bitte prüfen)' : 'Text (KI gelesen – bitte prüfen)' } : null;
+        return r ? { ...r, how: opts.images?.length ? (opts.text?.includes('Gesprochener Text') ? 'Video (KI gelesen – bitte prüfen)' : 'Foto (KI gelesen – bitte prüfen)') : 'Text (KI gelesen – bitte prüfen)' } : null;
       } catch (e) {
         console.error('AI', e);
         note = /limit|quota|neurons|capacity|exceeded/i.test(String(e.message)) ? 'Das KI-Tageskontingent ist aufgebraucht – morgen wieder verfügbar.' : `KI-Fehler: ${e.message}`;
         return null;
       }
     };
-    if (images.length) {
-      found = await viaAi({ images, text });
+    if (images.length || audio) {
+      let spoken = '';
+      if (audio) {
+        try {
+          spoken = await transcribeAudio(env, audio);
+        } catch (e) {
+          console.error('Whisper', e);
+          note = /limit|quota|neurons|capacity|exceeded/i.test(String(e.message)) ? 'Das KI-Tageskontingent ist aufgebraucht – morgen wieder verfügbar.' : `Ton konnte nicht gelesen werden: ${e.message}`;
+        }
+      }
+      const combined = [text, spoken && `Gesprochener Text aus dem Video:\n${spoken}`].filter(Boolean).join('\n\n');
+      found = await viaAi({ images, text: combined });
       if (!found) {
-        return json({ ok: false, title: '', message: `${note ? note + ' ' : ''}Auf den Bildern konnte kein Rezept gelesen werden. Bitte ein schärferes Foto oder Screenshot versuchen (Zutaten und Schritte gut lesbar).` });
+        return json({ ok: false, title: '', message: `${note ? note + ' ' : ''}Aus Bild/Video konnte kein Rezept gelesen werden. Bitte ein schärferes Foto oder Screenshot versuchen (Zutaten und Schritte gut lesbar) – bei Videos hilft ein Video, in dem die Zutaten eingeblendet oder genannt werden.` });
       }
     }
     if (!found && link) {

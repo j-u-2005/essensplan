@@ -1,0 +1,19 @@
+{
+  "_hinweis": "Eigene Rezepte (z. B. von Instagram oder YouTube). slots: B=Frühstück, L=Mittag, D=Abend, F=Firma, kombinierbar (z. B. \"LF\"). Schritt 'import' lädt sie in die Datenbank.",
+  "recipes": [],
+  "_beispiel": {
+    "url": "https://www.youtube.com/watch?v=BEISPIEL",
+    "title": "Beispiel: Hähnchen-Reis-Pfanne",
+    "servings": 4,
+    "minutes": 35,
+    "slots": "LF",
+    "ingredients": [
+      "500 g Hähnchenbrust",
+      "300 g Reis",
+      "1 Zucchini",
+      "2 EL Öl",
+      "1 TL Paprikapulver"
+    ],
+    "steps": "Reis kochen. Hähnchen anbraten, Zucchini zugeben, mit Reis mischen."
+  }
+}

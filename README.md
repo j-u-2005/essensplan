@@ -70,7 +70,7 @@ GitHub → Profil → **Settings → Developer settings → Personal access toke
 
 - **Plan**: Tage mit Mahlzeiten. 🔄 tauscht zufällig, ✏️ öffnet Vorschläge, Suche, eigenen Text, Portionen, Notiz, „Mag ich“, „Nie wieder“.
 - **Einkauf**: erst nach Bereich im Laden, darin nach Kochtag-Block (Bis Sonntag / Mo–Mi / Do–Fr / Sa–So), gleiche Zutaten je Block zusammengerechnet; abhakbar, kopierbar. Salz/Öl/Wasser stehen unter „Vorrat“.
-- **Woche**: Extra-Personen in der Firma (0–4), Tage, an denen Papa selbst kocht, Bruder-Tage (alles kalt essbar), Personen am Abend, HelloFresh-Tage. Gilt für neu erzeugte Pläne; Standardwerte für alle Wochen speicherbar.
+- **Woche**: Extra-Personen in der Firma (0–4), Tage, an denen Papa selbst kocht, Bruder-Tage (alles kalt essbar), Personen am Abend. Gilt für neu erzeugte Pläne; Standardwerte für alle Wochen speicherbar.
 - Als App installieren: im Browser **Zum Startbildschirm hinzufügen**.
 
 ## Regeln anpassen
@@ -98,7 +98,7 @@ Nach Änderung an `blocklist.json` im Actions-Tab `step = reblock` starten, dami
 
 ```
 npm install
-npm test            # 49 Tests (Sperrliste, Parser, Generator, Einkauf, Datum)
+npm test            # 50 Tests (Sperrliste, Parser, Generator, Einkauf, Datum)
 npx wrangler dev    # lokal; .dev.vars mit APP_PASSWORD und SESSION_SECRET anlegen
 ```
 
@@ -130,3 +130,5 @@ npx wrangler dev    # lokal; .dev.vars mit APP_PASSWORD und SESSION_SECRET anleg
 - **Zutaten → Einkaufsliste**: Die Zutaten werden wie bei importierten Rezepten gespeichert und erscheinen automatisch in Einkauf, Vorbereitung und PDF.
 - **Schritte** liegen in der Tabelle `recipe_steps` (Migration `0003_steps.sql`, idempotent) und sind im Rezepte-Reiter sowie im Bearbeiten-Dialog unter „Zubereitung“ einsehbar.
 - **Einrichtung**: In `wrangler.jsonc` die Zeile `"ai": { "binding": "AI" },` ergänzen und die SQL aus `migrations/0003_steps.sql` einmal in der D1-Konsole ausführen.
+- **Video**: Im Formular „Video“ ein Kochvideo/Reel (bis 3 Minuten) wählen. Im Browser werden 6 Standbilder und die Tonspur (16-kHz-WAV) erzeugt – das Video selbst wird nicht hochgeladen. Die Tonspur wird mit Whisper (`@cf/openai/whisper-large-v3-turbo`) in Text umgewandelt, anschließend liest das Bildmodell Standbilder + gesprochenen Text zu einem Rezept (Titel, Zutaten, Schritte). Mengen werden nur übernommen, wenn sie genannt oder eingeblendet werden; Ergebnis immer prüfen.
+- **HelloFresh gibt es nicht mehr**: Jeder Abend ist ein Rezept. Mo–Mi nur schnelle Gerichte (`weekday_dinner_max_minutes` in `config/rules.json`, Standard 30 min), Do–So bis `dinner_max_minutes` (40 min).

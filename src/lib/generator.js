@@ -39,7 +39,6 @@ export function normalizeParams(raw, defaults) {
     dad_cooks: arr('dad_cooks', truthy),
     brother: arr('brother', truthy),
     dinner_persons: arr('dinner_persons', (v) => clamp(Math.round(Number(v) || 1), 1, 3)),
-    hellofresh: arr('hellofresh', truthy),
   };
 }
 
@@ -56,7 +55,11 @@ function isEligible(r, slot, days, ctx, level, needBatch, minShelf) {
   if (level < 1 && ctx.recent.has(r.id)) return false;
   if ((slot === 'breakfast' || slot === 'lunch') && days.some((d) => ctx.params.brother[d]) && !r.cold_ok) return false;
   if (slot === 'lunch' && !(r.cold_ok || r.micro_ok)) return false;
-  if (slot === 'dinner' && r.minutes > ctx.rules.dinner_max_minutes * (level >= 2 ? 1.5 : 1)) return false;
+  if (slot === 'dinner') {
+    // Unter der Woche (Mo–Mi) soll das Abendessen schnell gehen
+    const base = days.some((d) => d <= 2) ? ctx.rules.weekday_dinner_max_minutes || ctx.rules.dinner_max_minutes : ctx.rules.dinner_max_minutes;
+    if (r.minutes > base * (level >= 2 ? 1.5 : 1)) return false;
+  }
   if (slot === 'snack' && r.minutes > ctx.rules.snack_max_minutes * (level >= 2 ? 2 : 1)) return false;
   if (slot === 'breakfast' && !r.sweet) return false;
   if (r.oats && ctx.oats >= ctx.rules.oats_max_per_week) return false;
@@ -196,10 +199,6 @@ export function generatePlan({ recipes, params, rules, seed, recentIds = [] }) {
   // 1) Abendessen
   const dinnerByDay = {};
   for (let d = 0; d < 7; d++) {
-    if (params.hellofresh[d]) {
-      items.push({ day: d, slot: 'dinner', kind: 'placeholder', recipe_id: null, title: 'HelloFresh', servings: params.dinner_persons[d], note: null, leftover: 0 });
-      continue;
-    }
     const r = pickRecipe('dinner', [d], ctx);
     if (!r) {
       addMissing(d, 'dinner');

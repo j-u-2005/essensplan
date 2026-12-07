@@ -108,3 +108,15 @@ test('KI-Aufruf: Bilder gehen als image_url, ohne Binding gibt es eine klare Mel
 test('Schritte aus Text', () => {
   assert.deepEqual(stepsFromText('Zutaten:\n1 Ei\n\nZubereitung:\n1. Pfanne erhitzen\n2) Ei braten\n#lecker'), ['Pfanne erhitzen', 'Ei braten']);
 });
+
+import { transcribeAudio } from '../src/lib/ai.js';
+
+test('Tonspur wird mit Whisper in Text umgewandelt, Stille ergibt leeren Text', async () => {
+  let seen;
+  const env = { AI: { run: async (model, input) => { seen = { model, input }; return { text: ' Heute kochen wir ein Linsen-Dal mit zweihundert Gramm roten Linsen. ' }; } } };
+  const t = await transcribeAudio(env, 'QUJD');
+  assert.match(t, /^Heute kochen wir/);
+  assert.equal(seen.model, '@cf/openai/whisper-large-v3-turbo');
+  assert.equal(seen.input.audio, 'QUJD');
+  assert.equal(await transcribeAudio({ AI: { run: async () => ({ text: 'Ja.' }) } }, 'QUJD'), '');
+});

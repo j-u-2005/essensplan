@@ -9,7 +9,7 @@ const defaults = normalizeParams(null, rules.defaults);
 const make = (seed, over = {}, pool = makePool()) =>
   generatePlan({ recipes: pool, params: normalizeParams(over, defaults), rules, seed });
 
-test('Struktur: jeden Tag Frühstück/Mittag/Abend, kein Snack, Mo–Mi HelloFresh', () => {
+test('Struktur: jeden Tag Frühstück/Mittag/Abend, kein Snack, jeden Abend ein Rezept (kein HelloFresh mehr)', () => {
   const { items, warnings } = make(1);
   assert.equal(warnings.length, 0);
   const at = (d, s) => items.filter((i) => i.day === d && i.slot === s);
@@ -17,11 +17,8 @@ test('Struktur: jeden Tag Frühstück/Mittag/Abend, kein Snack, Mo–Mi HelloFre
   for (let d = 0; d < 7; d++) assert.equal(at(d, 'snack').length, 0, `snack ${d}`);
   for (let d = 0; d < 7; d++) assert.equal(at(d, 'firma').length, d === 1 || d === 3 ? 1 : 0, `firma ${d}`);
   for (let d = 5; d < 7; d++) assert.equal(at(d, 'firma').length, 0);
-  for (let d = 0; d < 3; d++) {
-    assert.equal(at(d, 'dinner')[0].kind, 'placeholder');
-    assert.equal(at(d, 'dinner')[0].title, 'HelloFresh');
-  }
-  for (let d = 3; d < 7; d++) assert.equal(at(d, 'dinner')[0].kind, 'recipe');
+  for (let d = 0; d < 7; d++) assert.equal(at(d, 'dinner')[0].kind, 'recipe', `Abend ${d}`);
+  assert.equal(items.some((i) => i.kind === 'placeholder'), false);
 });
 
 test('Hafer höchstens einmal pro Woche, über viele Seeds', () => {

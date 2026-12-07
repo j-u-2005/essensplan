@@ -143,15 +143,6 @@
       2,
       2,
       2
-    ],
-    "hellofresh": [
-      true,
-      true,
-      true,
-      false,
-      false,
-      false,
-      false
     ]
   },
   "pantry": "^(salz|pfeffer|wasser|speiseöl|öl|olivenöl|rapsöl|sonnenblumenöl|pflanzenöl|salz und pfeffer|pfeffer und salz|eiswürfel|zucker)( |$)",
@@ -159,5 +150,6 @@
     "sunday_max_minutes": 120,
     "midweek_max_minutes": 60,
     "midweek_day": 2
-  }
+  },
+  "weekday_dinner_max_minutes": 30
 }

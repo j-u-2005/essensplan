@@ -6,14 +6,23 @@
       "name": "ALDI SÜD",
       "robots": "https://www.aldi-sued.de/robots.txt",
       "sitemaps": [],
-      "urlPattern": "aldi-sued\\.de/(de/)?rezept"
+      "urlPattern": "aldi-sued\\.de/(de/)?rezept",
+      "seedPages": [
+        "https://www.aldi-sued.de/de/rezepte/spezielles-und-saisonales/gerichte-zum-vorkochen.html"
+      ]
     },
     {
       "id": "lecker",
       "name": "LECKER",
       "robots": "https://www.lecker.de/robots.txt",
       "sitemaps": [],
-      "urlPattern": "lecker\\.de/[^?#]+-\\d{4,}\\.html$"
+      "urlPattern": "lecker\\.de/[^?#]+-\\d{4,}\\.html$",
+      "seedPages": [
+        "https://www.lecker.de/meal-prep",
+        "https://www.lecker.de/meal-prepping",
+        "https://www.lecker.de/gerichte-zum-vorkochen-79116.html",
+        "https://www.lecker.de/rezepte/fruehstueck"
+      ]
     },
     {
       "id": "edeka",
@@ -48,7 +57,10 @@
       "name": "REWE",
       "robots": "https://www.rewe.de/robots.txt",
       "sitemaps": [],
-      "urlPattern": "rewe\\.de/rezepte/[^/?#]+/?$"
+      "urlPattern": "rewe\\.de/rezepte/[^/?#]+/?$",
+      "seedPages": [
+        "https://www.rewe.de/ernaehrung/meal-prepping/"
+      ]
     }
   ]
 }

@@ -12,7 +12,8 @@ Regeln:
 - Jede Zutat als eigener Eintrag mit Menge und Einheit, so wie angegeben (z. B. "200 g Mehl", "1 Dose Tomaten"). Ohne Mengenangabe nur der Name.
 - Die Schritte in der Reihenfolge des Rezepts, jeweils ein kurzer vollständiger Satz, ohne Nummerierung.
 - Titel: der Name des Gerichts, wenn erkennbar, sonst kurz und treffend aus den Zutaten.
-- Sprache: Deutsch.
+- Bei Videos erhältst du einzelne Standbilder (Einblendungen, Zutatenlisten, Zwischenschritte) und die gesprochene Tonspur als Text. Kombiniere beides. Mengen nur übernehmen, wenn sie genannt oder eingeblendet werden.
+- Sprache: Deutsch (fremdsprachige Quellen sinngemäß ins Deutsche übertragen, Zutatennamen übersetzen).
 - Ist kein Rezept erkennbar: {"title":"","servings":null,"minutes":null,"ingredients":[],"steps":[]}`;
 
 const num = (v, lo, hi) => {
@@ -61,7 +62,7 @@ export async function readRecipeWithAi(env, { images = [], text = '' }) {
   if (!env.AI) throw new Error('KI ist nicht eingerichtet (Binding „AI“ fehlt in wrangler.jsonc).');
   const model = env.AI_MODEL || DEFAULT_MODEL;
   const content = images.length
-    ? [{ type: 'text', text: 'Lies das Rezept aus diesen Bildern.' + (text ? `\nZusätzlicher Text:\n${text.slice(0, 4000)}` : '') }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))]
+    ? [{ type: 'text', text: 'Lies das Rezept aus diesen Bildern.' + (text ? `\nZusätzlicher Text:\n${text.slice(0, 6000)}` : '') }, ...images.map((url) => ({ type: 'image_url', image_url: { url } }))]
     : `Lies das Rezept aus diesem Text:\n${text.slice(0, 6000)}`;
   const res = await env.AI.run(model, {
     messages: [
@@ -72,4 +73,14 @@ export async function readRecipeWithAi(env, { images = [], text = '' }) {
     temperature: 0.1,
   });
   return parseAiRecipe(res);
+}
+
+export const WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo';
+
+/** Tonspur (Base64-WAV ohne Data-URL-Präfix) → Text. Gibt '' zurück, wenn nichts Verwertbares gesprochen wird. */
+export async function transcribeAudio(env, base64) {
+  if (!env.AI) throw new Error('KI ist nicht eingerichtet (Binding „AI“ fehlt in wrangler.jsonc).');
+  const res = await env.AI.run(env.AI_WHISPER_MODEL || WHISPER_MODEL, { audio: base64 });
+  const text = String(res?.text ?? '').replace(/\s+/g, ' ').trim();
+  return text.length >= 20 ? text.slice(0, 8000) : '';
 }

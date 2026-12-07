@@ -130,7 +130,7 @@ async function loadPlan() {
 
 function itemTitle(i) {
   if (i.kind === 'recipe') return i.recipe_title || '(Rezept fehlt)';
-  if (i.kind === 'placeholder') return i.title || 'HelloFresh';
+  if (i.kind === 'placeholder') return i.title || 'Platzhalter';
   if (i.kind === 'skip') return 'Entfällt';
   return i.title || '—';
 }
@@ -151,7 +151,7 @@ function rowHtml(i) {
   const title = i.kind === 'recipe' && i.url
     ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">${esc(itemTitle(i))}</a>`
     : esc(itemTitle(i));
-  const swap = i.kind !== 'placeholder' && i.kind !== 'skip' ? `<button data-act="swap" data-id="${i.id}" title="Zufällig tauschen" aria-label="Tauschen">🔄</button>` : '';
+  const swap = i.kind !== 'skip' ? `<button data-act="swap" data-id="${i.id}" title="Zufällig tauschen" aria-label="Tauschen">🔄</button>` : '';
   return `<div class="row s-${i.slot} ${i.kind}${missing ? ' missing' : ''}" data-id="${i.id}">
     <div class="ico" title="${s.label}">${s.ico}</div>
     <div><div class="t">${title}</div><div class="m">${esc(meta.join(' · '))}</div></div>
@@ -258,7 +258,6 @@ function openEditor(item) {
 
       <h4>Weitere Aktionen</h4>
       <div class="actions">
-        ${item.slot === 'dinner' ? '<button class="ghost" id="hello">HelloFresh</button>' : ''}
         <button class="ghost" id="skip">Entfällt</button>
         ${item.recipe_id ? '<button class="ghost" id="like">👍 Mag ich</button><button class="ghost danger" id="never">🚫 Nie wieder</button>' : ''}
         <button class="ghost danger" id="remove">Eintrag löschen</button>
@@ -291,7 +290,6 @@ function openEditor(item) {
   $('#saveMeta').onclick = () => put({ servings, note: $('#note').value.trim() }, 'Gespeichert');
   $('#setCustom').onclick = () => { const v = $('#custom').value.trim(); if (v) put({ kind: 'custom', title: v }, 'Gesetzt'); };
   $('#skip').onclick = () => put({ kind: 'skip' }, 'Entfällt');
-  $('#hello')?.addEventListener('click', () => put({ kind: 'placeholder', title: 'HelloFresh' }, 'HelloFresh'));
   $('#remove').onclick = async () => {
     try { await api(`/api/items/${item.id}`, { method: 'DELETE' }); toast('Gelöscht'); await reload(); } catch (e) { fail(e); }
   };
@@ -349,6 +347,62 @@ async function fileToDataUrl(file, max = 1600) {
   return c.toDataURL('image/jpeg', 0.85);
 }
 
+const wavBase64 = (samples, rate) => {
+  const buf = new ArrayBuffer(44 + samples.length * 2);
+  const v = new DataView(buf);
+  const w = (o, str) => [...str].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + samples.length * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, rate, true);
+  v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, samples.length * 2, true);
+  for (let i = 0; i < samples.length; i++) v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, samples[i])) * 0x7fff, true);
+  const bytes = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return `data:audio/wav;base64,${btoa(bin)}`;
+};
+
+/** Video → bis zu 6 Standbilder + Tonspur (16 kHz mono WAV), alles im Browser; max. 3 Minuten */
+async function videoToFramesAndAudio(file, onStatus) {
+  const MAX_SEC = 180;
+  const url = URL.createObjectURL(file);
+  try {
+    const video = document.createElement('video');
+    video.muted = true; video.playsInline = true; video.preload = 'auto'; video.src = url;
+    await new Promise((res, rej) => { video.onloadedmetadata = res; video.onerror = () => rej(new Error('Video kann nicht gelesen werden (Format?)')); setTimeout(() => rej(new Error('Video lädt zu lange')), 20000); });
+    const dur = Math.min(video.duration || MAX_SEC, MAX_SEC);
+    const frames = [];
+    const N = 6;
+    for (let i = 0; i < N; i++) {
+      onStatus(`Standbild ${i + 1}/${N} …`);
+      await new Promise((res) => { video.onseeked = res; video.currentTime = ((i + 0.5) / N) * dur; });
+      const k = Math.min(1, 1280 / Math.max(video.videoWidth, video.videoHeight));
+      const c = document.createElement('canvas');
+      c.width = Math.round(video.videoWidth * k); c.height = Math.round(video.videoHeight * k);
+      c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
+      frames.push(c.toDataURL('image/jpeg', 0.8));
+    }
+    let audio = null;
+    if (file.size <= 250 * 1024 * 1024) {
+      try {
+        onStatus('Ton wird extrahiert …');
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const ac = new AC();
+        const decoded = await ac.decodeAudioData(await file.arrayBuffer());
+        ac.close?.();
+        const len = Math.ceil(Math.min(decoded.duration, MAX_SEC) * 16000);
+        const off = new OfflineAudioContext(1, len, 16000);
+        const src = off.createBufferSource();
+        src.buffer = decoded; src.connect(off.destination); src.start();
+        const rendered = await off.startRendering();
+        audio = wavBase64(rendered.getChannelData(0), 16000);
+      } catch { audio = null; /* kein Ton oder Format nicht dekodierbar: nur Bilder */ }
+    }
+    return { frames, audio, seconds: Math.round(dur) };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 /**
  * Formular „Rezept aus Link / Foto / Text“. opts.fixedSlots: feste Mahlzeit (z. B. 'L') statt Auswahl,
  * opts.onSaved(id): wird nach dem Speichern aufgerufen.
@@ -357,6 +411,7 @@ function mountRecipeEditor(root, opts = {}) {
   const q = (sel) => $(sel, root);
   const fixed = opts.fixedSlots || null;
   const images = [];
+  let video = null;
   root.innerHTML = `
     <div class="rimport">
       <p class="hint">Link einfügen <strong>oder</strong> Foto/Screenshot hochladen <strong>oder</strong> Text kopieren – Name, Zutaten und Schritte werden gelesen.</p>
@@ -365,6 +420,10 @@ function mountRecipeEditor(root, opts = {}) {
         <input class="field" data-f="files" type="file" accept="image/*" multiple>
       </label>
       <div class="thumbs" data-f="thumbs"></div>
+      <label class="lbl">Video (Reel, Kochvideo bis 3 Minuten – Bilder und Ton werden analysiert)
+        <input class="field" data-f="video" type="file" accept="video/*">
+      </label>
+      <div class="hint" data-f="vinfo"></div>
       <label class="lbl">Text (optional, z. B. Beschreibung kopiert)<textarea class="field" data-f="text" rows="3" placeholder="Zutaten: …"></textarea></label>
       <div class="actions"><button class="primary" type="button" data-f="analyze">Auslesen</button></div>
       <p class="hint" data-f="msg"></p>
@@ -426,14 +485,27 @@ function mountRecipeEditor(root, opts = {}) {
     drawThumbs();
   };
 
+  f('video').onchange = async () => {
+    const file = f('video').files[0];
+    f('video').value = '';
+    if (!file) return;
+    if (file.size > 400 * 1024 * 1024) { toast('Video ist zu groß (max. 400 MB)'); return; }
+    f('analyze').disabled = true;
+    try {
+      video = await videoToFramesAndAudio(file, (m) => { f('vinfo').textContent = `Video wird vorbereitet: ${m}`; });
+      f('vinfo').innerHTML = `🎬 ${esc(file.name)} – ${video.frames.length} Standbilder${video.audio ? ' + Ton' : ' (kein Ton lesbar)'} · ${video.seconds}s <button type="button" class="ghost" data-f="vrm">entfernen</button>`;
+      f('vinfo').querySelector('[data-f="vrm"]').onclick = () => { video = null; f('vinfo').textContent = ''; };
+    } catch (err) { video = null; f('vinfo').textContent = err.message; } finally { f('analyze').disabled = false; }
+  };
+
   f('analyze').onclick = async () => {
     const url = f('url').value.trim();
     const text = f('text').value.trim();
-    if (!url && !text && !images.length) { toast('Bitte Link, Foto oder Text angeben'); return; }
-    f('msg').textContent = images.length ? 'Lese Bild … (kann bis zu 30 Sekunden dauern)' : 'Lese …';
+    if (!url && !text && !images.length && !video) { toast('Bitte Link, Foto oder Text angeben'); return; }
+    f('msg').textContent = video ? 'Analysiere Video … (kann bis zu einer Minute dauern)' : images.length ? 'Lese Bild … (kann bis zu 30 Sekunden dauern)' : 'Lese …';
     f('analyze').disabled = true;
     try {
-      const r = await api('/api/recipes/analyze', { method: 'POST', body: { url, text, images } });
+      const r = await api('/api/recipes/analyze', { method: 'POST', body: { url, text, images: [...images, ...(video ? video.frames : [])].slice(0, 6), audio: video?.audio || undefined } });
       const titleEl = f('title');
       const setTitle = (t) => { if (t && (!titleEl.value || titleEl.dataset.auto === titleEl.value)) { titleEl.value = t; titleEl.dataset.auto = t; } };
       if (!r.ok) { f('msg').textContent = r.message; setTitle(r.title); return; }
@@ -595,7 +667,6 @@ async function renderWeek(main) {
     ['Papa kocht selbst (Mittag)', (d) => (d < 5 ? chk('dad_cooks', d) : '–')],
     ['Bruder isst mit (alles kalt)', (d) => (d < 5 ? chk('brother', d) : '–')],
     ['Abendessen: Personen', (d) => sel('dinner_persons', d, 1, 3)],
-    ['Abend = HelloFresh', (d) => chk('hellofresh', d)],
   ];
   main.innerHTML = `<div class="weekform">
     <table><thead><tr><th></th>${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((d) => `<th>${d}</th>`).join('')}</tr></thead>
