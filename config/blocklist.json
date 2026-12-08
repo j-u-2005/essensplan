@@ -132,5 +132,19 @@
     "mode": "title",
     "pattern": "zwiebel",
     "titlePattern": "zwiebel|schalotte"
+  },
+  {
+    "id": "linsen",
+    "label": "Linsen",
+    "mode": "always",
+    "pattern": "linse",
+    "allow": ""
+  },
+  {
+    "id": "polenta",
+    "label": "Polenta",
+    "mode": "always",
+    "pattern": "polenta",
+    "allow": ""
   }
 ]

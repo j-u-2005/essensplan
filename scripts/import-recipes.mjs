@@ -20,6 +20,8 @@ import { extractJsonLd, findRecipes, normalizeRecipe } from '../src/lib/jsonld.j
 import { parseIngredient } from '../src/lib/ingredients.js';
 import { classifyRecipe, rawContext } from '../src/lib/classify.js';
 import { compileBlocklist, checkRecipe } from '../src/lib/blocklist.js';
+import { scoutMessages, parseScout } from '../src/lib/scout.js';
+import { askLlm, provider } from './llm.mjs';
 
 const readJson = async (p) => JSON.parse(await readFile(new URL(p, import.meta.url), 'utf8'));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -166,7 +168,56 @@ async function importSource(source) {
   });
 
   const known = DRY ? new Set() : await knownUrls(source.id);
-  const fresh = shuffle(candidates.filter((u) => !known.has(u))).slice(0, LIMIT);
+  // Meal-Prep-taugliche Rezepte (Eintopf, Curry, Auflauf, Bowl, Wrap …) zuerst abrufen
+  const MEALPREP_SLUG = /meal-?prep|vorkoch|vorbereit|eintopf|suppe|curry|chili|auflauf|bolognese|gulasch|lasagne|bowl|linsen|dal-|reispfanne|nudelpfanne|nudelsalat|burrito|wrap|gratin|one-?pot|frikadelle|baellchen|bällchen|bratling|hackbraten|enchilada|quiche|frittata|gemuesepfanne|gemüsepfanne|couscous|bulgur|overnight|bircher|chia|granola|muesli|müsli|porridge|milchreis|muffin|bananenbrot|pancake|waffel|haferflocken/iu;
+  // Redaktionell zusammengestellte Meal-Prep-Übersichtsseiten (seedPages): deren Rezeptlinks haben höchste Priorität
+  const seeds = new Set();
+  for (const page of source.seedPages || []) {
+    try {
+      const base = new URL(page);
+      if (!isAllowed(robots, base.pathname + base.search, UA)) continue;
+      await sleep(delay);
+      const html = await fetchText(page);
+      for (const m of html.matchAll(/href=["']([^"'#]+)["']/gi)) {
+        let abs;
+        try {
+          abs = new URL(m[1].replace(/&amp;/g, '&'), base).href;
+        } catch {
+          continue;
+        }
+        if (re && !re.test(abs)) continue;
+        try {
+          const p = new URL(abs);
+          if (isAllowed(robots, p.pathname + p.search, UA)) seeds.add(abs);
+        } catch {}
+      }
+    } catch (e) {
+      console.warn(`  Seed-Seite ${page}: ${e.message}`);
+    }
+  }
+  if (source.seedPages?.length) console.log(`  ${seeds.size} Rezeptlinks aus Meal-Prep-Übersichtsseiten`);
+  stats.seeds = seeds.size;
+  const unseen = [...new Set([...seeds, ...candidates])].filter((u) => !known.has(u));
+  const seedFirst = unseen.filter((u) => seeds.has(u));
+  const prio = shuffle(unseen.filter((u) => !seeds.has(u) && MEALPREP_SLUG.test(decodeURIComponent(u))));
+  const rest = shuffle(unseen.filter((u) => !seeds.has(u) && !MEALPREP_SLUG.test(decodeURIComponent(u))));
+  let scouted = [];
+  if (process.env.AI_SCOUT !== '0' && provider() !== 'none') {
+    // KI-Vorauswahl: aus einem größeren Pool nur vielversprechende Gerichte holen
+    const pool = [...prio, ...rest].slice(0, Math.max(LIMIT * 4, 200));
+    for (let i = 0; i < pool.length && scouted.length < LIMIT; i += 60) {
+      const part = pool.slice(i, i + 60);
+      try {
+        const keep = parseScout(await askLlm(scoutMessages(part)), part);
+        if (keep) scouted.push(...keep);
+      } catch (e) {
+        console.warn(`  KI-Vorauswahl abgebrochen: ${e.message}`);
+        break;
+      }
+    }
+    console.log(`  KI-Vorauswahl: ${scouted.length} von ${pool.length} URLs gewählt`);
+  }
+  const fresh = [...new Set([...seedFirst, ...scouted, ...prio, ...rest])].slice(0, LIMIT);
   console.log(`  ${all.length} URLs, ${candidates.length} passend, ${fresh.length} neu in diesem Lauf`);
 
   let buffer = [];
@@ -218,6 +269,45 @@ async function importSource(source) {
   console.log(`  Ergebnis: ${stats.recipes} Rezepte (${stats.blocked} gesperrt), ${stats.nojson} ohne JSON-LD, ${stats.errors} Fehler`);
 }
 
+async function loadManual() {
+  // Eigene Rezepte (z. B. von Instagram/YouTube): config/manual-recipes.json
+  const file = new URL('../config/manual-recipes.json', import.meta.url);
+  try {
+    await access(file);
+  } catch {
+    return [];
+  }
+  return JSON.parse(await readFile(file, 'utf8')).recipes || [];
+}
+
+async function importManual() {
+  const list = await loadManual();
+  console.log(`\n== Eigene Rezepte (manual-recipes.json): ${list.length} ==`);
+  const stats = { id: 'manual', name: 'Eigene Rezepte', recipes: 0, blocked: 0 };
+  summary.push(stats);
+  for (const m of list) {
+    if (!m.url || !m.title || !Array.isArray(m.ingredients) || m.ingredients.length < 2) {
+      console.warn(`  übersprungen (url/title/ingredients fehlen): ${m.title || m.url}`);
+      continue;
+    }
+    const rec = {
+      title: m.title, image: m.image || null, servings: m.servings || 2, minutes: m.minutes || 30, prepMinutes: null, cookMinutes: null,
+      ingredients: m.ingredients, categories: [], keywords: [], instructions: m.steps || '',
+    };
+    const { blocked, statements } = recipeStatements({ id: 'manual' }, m.url, rec);
+    const slots = String(m.slots || '').toUpperCase();
+    if (slots) {
+      statements.push({
+        sql: 'UPDATE recipes SET s_breakfast = ?, s_lunch = ?, s_dinner = ?, s_firma = ? WHERE url = ?',
+        params: [slots.includes('B') ? 1 : 0, slots.includes('L') ? 1 : 0, slots.includes('D') ? 1 : 0, slots.includes('F') ? 1 : 0, m.url],
+      });
+    }
+    if (!DRY) await d1Batch(statements);
+    stats.recipes++;
+    if (blocked) stats.blocked++;
+  }
+}
+
 async function loadCurated() {
   // Von Hand geprüfte Zuordnung: { recipes: { "<url>": "B" | "L" | "D" | "F" kombinierbar | "X" } }
   const file = new URL('../config/curated.json', import.meta.url);
@@ -231,12 +321,23 @@ async function loadCurated() {
 
 async function reblock() {
   const curated = await loadCurated();
+  // KI-Prüfung (optional): darf Zuordnungen nur streichen
+  const aiMap = new Map();
+  try {
+    for (const a of await d1('SELECT recipe_id, slots FROM recipe_ai')) aiMap.set(a.recipe_id, a.slots);
+  } catch { /* Tabelle noch nicht vorhanden */ }
+  console.log(`KI-Prüfungen vorhanden: ${aiMap.size}`);
+  const manualUrls = new Set();
+  for (const m of await loadManual()) {
+    if (m.slots) curated[m.url] = String(m.slots).toUpperCase();
+    manualUrls.add(m.url);
+  }
   console.log(`Geprüfte Rezepte in config/curated.json: ${Object.keys(curated).length}`);
   let offset = 0;
   let changed = 0;
   let slotChanges = 0;
   for (;;) {
-    const rows = await d1('SELECT id, url, title, minutes, ingredients, raw_ctx, blocked, blocked_reason, s_lunch, s_dinner, s_snack, s_breakfast, s_firma FROM recipes ORDER BY id LIMIT 500 OFFSET ?', [offset]);
+    const rows = await d1('SELECT id, url, source, title, minutes, ingredients, raw_ctx, blocked, blocked_reason, s_lunch, s_dinner, s_snack, s_breakfast, s_firma FROM recipes ORDER BY id LIMIT 500 OFFSET ?', [offset]);
     if (!rows.length) break;
     const updates = [];
     for (const r of rows) {
@@ -246,6 +347,8 @@ async function reblock() {
       if (Boolean(r.blocked) !== verdict.blocked || (r.blocked_reason ?? null) !== reason) {
         updates.push({ sql: 'UPDATE recipes SET blocked = ?, blocked_reason = ? WHERE id = ?', params: [verdict.blocked ? 1 : 0, reason, r.id] });
       }
+      // In der App eingetragene Rezepte: Zuordnung gehört dem Nutzer, nicht anfassen
+      if (r.source === 'manual') continue;
       // Mahlzeiten-Zuordnung nur verschärfen (Getränke, Dips, Saucen raus), nie erweitern
       const c = classifyRecipe({ title: r.title, ingredients: lines, minutes: r.minutes });
       const next = {
@@ -262,6 +365,19 @@ async function reblock() {
         next.s_lunch = code.includes('L') ? 1 : 0;
         next.s_dinner = code.includes('D') ? 1 : 0;
         next.s_firma = code.includes('F') ? 1 : 0;
+      }
+      // Handprüfung gilt weiterhin, aber Mittag/Firma müssen meal-prep-tauglich sein
+      if (code && !manualUrls.has(r.url)) {
+        next.s_breakfast = next.s_breakfast && c.s_breakfast ? 1 : 0;
+        next.s_lunch = next.s_lunch && c.s_lunch ? 1 : 0;
+        next.s_firma = next.s_firma && c.s_lunch ? 1 : 0;
+      }
+      if (aiMap.has(r.id) && !manualUrls.has(r.url)) {
+        const slots = aiMap.get(r.id) || '';
+        next.s_breakfast = next.s_breakfast && slots.includes('B') ? 1 : 0;
+        next.s_lunch = next.s_lunch && slots.includes('L') ? 1 : 0;
+        next.s_dinner = next.s_dinner && slots.includes('D') ? 1 : 0;
+        next.s_firma = next.s_firma && slots.includes('F') ? 1 : 0;
       }
       const rowChanged = Object.keys(next).some((k) => next[k] !== r[k]);
       if (rowChanged) {
@@ -286,6 +402,7 @@ if (process.env.REBLOCK === '1') {
     console.error('CF_ACCOUNT_ID, CF_API_TOKEN und D1_DATABASE_ID fehlen (oder DRY_RUN=1 setzen).');
     process.exit(1);
   }
+  if (!ONLY.length || ONLY.includes('manual')) await importManual();
   for (const source of sourcesConfig.sources) {
     if (ONLY.length && !ONLY.includes(source.id)) continue;
     try {

@@ -10,6 +10,8 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { d1, d1Batch } from './d1.mjs';
 import { generatePlan, normalizeParams } from '../src/lib/generator.js';
+import { buildGroups, buildPools, planMessages, parsePicks, applyPicks } from '../src/lib/gemini-plan.js';
+import { askGemini } from '../src/lib/gemini.js';
 import { planningWeek, addDays, isValidISO, mondayOf, isoWeekNumber, formatShort } from '../src/lib/dates.js';
 
 const rules = JSON.parse(await readFile(new URL('../config/rules.json', import.meta.url), 'utf8'));
@@ -56,7 +58,32 @@ const recentRows = await d1('SELECT DISTINCT recipe_id FROM plan_items WHERE rec
 const recentIds = recentRows.map((r) => r.recipe_id);
 
 const seed = process.env.SEED ? Number(process.env.SEED) : Math.floor(Math.random() * 2 ** 31);
-const { items, warnings, stats } = generatePlan({ recipes, params, rules, seed, recentIds });
+let { items, warnings, stats } = generatePlan({ recipes, params, rules, seed, recentIds });
+
+// Gemini wählt die Rezepte aus echten Kandidaten (nur mit GEMINI_API_KEY; bei Fehlern bleibt der Plan unverändert)
+if (process.env.GEMINI_API_KEY && process.env.GEMINI_PLAN !== '0') {
+  try {
+    const titles = new Map(recipes.map((r) => [r.id, r.title]));
+    const groups = buildGroups(items);
+    const pools = buildPools(recipes, groups, recentIds, seed);
+    const histRows = await d1(
+      `SELECT DISTINCT r.title FROM plan_items i JOIN recipes r ON r.id = i.recipe_id WHERE i.week_start >= ? AND i.week_start < ? AND i.leftover = 0 LIMIT 120`,
+      [addDays(week, -35), week],
+    );
+    const favorites = recipes.filter((r) => r.rating > 0).slice(0, 30).map((r) => r.title);
+    const rulesText = await readFile(new URL('../config/gemini-rules.md', import.meta.url), 'utf8');
+    const messages = planMessages({ rulesText, groups, pools, history: histRows.map((r) => r.title), favorites, titleOf: (id) => titles.get(id) });
+    const text = await askGemini(messages, { apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || undefined, temperature: 0.7 });
+    const picks = parsePicks(text);
+    if (!picks) throw new Error('Antwort nicht lesbar');
+    const res = applyPicks(items, groups, pools, picks);
+    items = res.items;
+    console.log(`Gemini hat ${res.changes.length} Gericht(e) neu gewählt.`);
+    res.changes.forEach((c) => console.log(`  ${c.slot}: ${titles.get(c.to)} – ${c.why}`));
+  } catch (e) {
+    console.warn(`Gemini-Auswahl übersprungen: ${e.message}`);
+  }
+}
 
 const statements = [
   { sql: 'DELETE FROM plan_items WHERE week_start = ?', params: [week] },

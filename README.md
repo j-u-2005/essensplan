@@ -132,3 +132,27 @@ npx wrangler dev    # lokal; .dev.vars mit APP_PASSWORD und SESSION_SECRET anleg
 - **Einrichtung**: In `wrangler.jsonc` die Zeile `"ai": { "binding": "AI" },` ergänzen und die SQL aus `migrations/0003_steps.sql` einmal in der D1-Konsole ausführen.
 - **Video**: Im Formular „Video“ ein Kochvideo/Reel (bis 3 Minuten) wählen. Im Browser werden 6 Standbilder und die Tonspur (16-kHz-WAV) erzeugt – das Video selbst wird nicht hochgeladen. Die Tonspur wird mit Whisper (`@cf/openai/whisper-large-v3-turbo`) in Text umgewandelt, anschließend liest das Bildmodell Standbilder + gesprochenen Text zu einem Rezept (Titel, Zutaten, Schritte). Mengen werden nur übernommen, wenn sie genannt oder eingeblendet werden; Ergebnis immer prüfen.
 - **HelloFresh gibt es nicht mehr**: Jeder Abend ist ein Rezept. Mo–Mi nur schnelle Gerichte (`weekday_dinner_max_minutes` in `config/rules.json`, Standard 30 min), Do–So bis `dinner_max_minutes` (40 min).
+
+## KI-Prüfung der importierten Rezepte (Workers AI)
+
+Schritt `review` im Workflow „Wochenplan“: Die Cloudflare-KI bewertet bis zu 150 (`import_limit`) noch ungeprüfte, importierte Rezepte pro Lauf:
+echtes Alltagsgericht? Qualität 1–5, Exotik 1–5, warmes Abendessen, meal-prep-tauglich, süßes Frühstück.
+Ergebnis steht in der Tabelle `recipe_ai`; danach läuft automatisch `reblock`.
+Die KI darf Zuordnungen nur **streichen** (Qualität < 3, kein Gericht, Exotik > 3 für Abendessen), nie erweitern. Sperrliste und eigene Rezepte bleiben unberührt.
+
+Einmalig: Dem Cloudflare-API-Token (`CF_API_TOKEN`) die Berechtigung **Workers AI → Read/Edit** hinzufügen.
+Kostenlos reicht für grob 400+ Rezepte pro Tag; bei Kontingentende bricht der Lauf sauber ab, am nächsten Tag einfach wiederholen.
+`REVIEW_REDO=1` prüft alles erneut.
+
+## KI-Vorauswahl beim Import
+
+Beim Import wählt die Workers-KI aus den Sitemap-URLs (Pool = 4× `import_limit`) die vielversprechenden Alltagsgerichte, Meal-Prep-Mittagessen und süßen Frühstücke aus; nur diese werden zuerst abgerufen. Die KI sieht nur URL-Namen und erfindet nichts, die Rezepte selbst kommen weiter von den Seiten. Abschalten mit `AI_SCOUT=0`. Fällt die KI aus oder ist das Kontingent leer, läuft der Import wie vorher.
+
+## Gemini (kostenlos, Google AI Studio)
+
+Secret `GEMINI_API_KEY` im GitHub-Repo anlegen (Key von aistudio.google.com). Dann gilt:
+- **Planung:** Nach der regelbasierten Planung wählt Gemini für jedes Gericht der Woche aus echten Kandidaten der Datenbank (ca. 25–40 je Platz, bisherige Wahl inklusive). Regeln stehen in `config/gemini-rules.md` (aus dem alten Make-Prompt), dazu Historie der letzten 5 Wochen und Favoriten. Gemini darf nur vorgelegte IDs wählen; ungültige oder doppelte Wahlen werden verworfen. Bei Fehlern bleibt der Plan unverändert. Abschalten: `GEMINI_PLAN=0`.
+- **Import-Vorauswahl und Review** (`review`) nutzen Gemini statt Cloudflare-KI, sobald der Key da ist (Pause `GEMINI_DELAY_MS`, Standard 4500 ms, wegen Minutenlimit). Ohne Key läuft weiter Cloudflare Workers AI.
+- Modell: `GEMINI_MODEL` (Standard gemini-3.8-flash, mit Ausweichmodellen).
+- Websuche über Gemini (Search Grounding) ist im kostenlosen Tarif der 3.x-Modelle nicht verfügbar und deshalb nicht eingebaut.
+- Linsen und Polenta stehen jetzt auf der Sperrliste (danach `reblock` ausführen).
