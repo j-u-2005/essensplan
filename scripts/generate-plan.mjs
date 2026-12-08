@@ -12,6 +12,9 @@ import { d1, d1Batch } from './d1.mjs';
 import { generatePlan, normalizeParams } from '../src/lib/generator.js';
 import { buildGroups, buildPools, planMessages, parsePicks, applyPicks } from '../src/lib/gemini-plan.js';
 import { askGemini } from '../src/lib/gemini.js';
+import { replaceGroup } from '../src/lib/gemini-plan.js';
+import { writeMessages, parseWritten, recordFromWritten, pseudoUrl } from '../src/lib/gemini-write.js';
+import { compileBlocklist } from '../src/lib/blocklist.js';
 import { selectKept, mergeKept } from '../src/lib/keep.js';
 import { berlinToday, planningWeek, addDays, isValidISO, mondayOf, isoWeekNumber, formatShort } from '../src/lib/dates.js';
 
@@ -72,26 +75,89 @@ const seed = process.env.SEED ? Number(process.env.SEED) : Math.floor(Math.rando
 let { items, warnings, stats } = generatePlan({ recipes, params, rules, seed, recentIds: avoidIds });
 items = mergeKept(items, kept);
 
-// Gemini wählt die Rezepte aus echten Kandidaten (nur mit GEMINI_API_KEY; bei Fehlern bleibt der Plan unverändert)
+// Gemini schreibt die Rezepte (Standard) oder wählt aus der Datenbank (GEMINI_PLAN_MODE=choose). Bei Fehlern bleibt der Plan unverändert.
+async function saveWritten(rec, slotLabel) {
+  const r = rec.row;
+  const url = pseudoUrl(r.title);
+  const now = new Date().toISOString();
+  await d1(
+    `INSERT OR IGNORE INTO recipes (url, source, title, image, servings, minutes, effort, ingredients,
+      s_breakfast, s_lunch, s_snack, s_dinner, cold_ok, micro_ok, shelf_days, batch_ok, sweet, oats, fructose,
+      cost, protein, dtype, leftover_ok, s_firma, raw_ctx, blocked, rating, imported_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    [url, 'gemini', r.title, null, r.servings, r.minutes, r.effort, JSON.stringify(r.ingredients),
+      r.s_breakfast, r.s_lunch, 0, r.s_dinner, r.cold_ok, r.micro_ok, r.shelf_days, r.batch_ok, r.sweet, r.oats, r.fructose,
+      r.cost, r.protein, r.dtype, r.leftover_ok, r.s_firma, r.raw_ctx, 0, 0, now],
+  );
+  const row = (await d1('SELECT id, rating, blocked FROM recipes WHERE url = ?', [url]))[0];
+  if (!row || row.blocked || row.rating < 0) return null; // früher gesperrt ("nie wieder")
+  // Dasselbe Gericht kann in einem anderen Platz wiederverwendet werden: Platz-Flag ergänzen
+  const col = { breakfast: 's_breakfast', lunch: 's_lunch', dinner: 's_dinner', firma: 's_firma' }[slotLabel];
+  await d1(`UPDATE recipes SET ${col} = 1 WHERE id = ?`, [row.id]);
+  try {
+    await d1('CREATE TABLE IF NOT EXISTS recipe_steps (recipe_id INTEGER PRIMARY KEY, steps TEXT NOT NULL DEFAULT \'[]\')');
+    await d1('INSERT OR REPLACE INTO recipe_steps (recipe_id, steps) VALUES (?, ?)', [row.id, JSON.stringify(rec.steps)]);
+  } catch (e) {
+    console.warn('Schritte nicht gespeichert: ' + e.message);
+  }
+  return row.id;
+}
+
 if (process.env.GEMINI_API_KEY && process.env.GEMINI_PLAN !== '0') {
   try {
     const titles = new Map(recipes.map((r) => [r.id, r.title]));
     const groups = buildGroups(items).filter((g) => !keptIds.includes(g.recipe_id));
-    const pools = buildPools(recipes, groups, avoidIds, seed);
     const histRows = await d1(
       `SELECT DISTINCT r.title FROM plan_items i JOIN recipes r ON r.id = i.recipe_id WHERE i.week_start >= ? AND i.week_start < ? AND i.leftover = 0 LIMIT 120`,
       [addDays(week, -35), week],
     );
+    const history = histRows.map((r) => r.title);
     const favorites = recipes.filter((r) => r.rating > 0).slice(0, 30).map((r) => r.title);
     const rulesText = await readFile(new URL('../config/gemini-rules.md', import.meta.url), 'utf8');
-    const messages = planMessages({ rulesText, groups, pools, history: histRows.map((r) => r.title), favorites, titleOf: (id) => titles.get(id) });
-    const text = await askGemini(messages, { apiKey: process.env.GEMINI_API_KEY, model: process.env.GEMINI_MODEL || undefined, temperature: 0.7 });
-    const picks = parsePicks(text);
-    if (!picks) throw new Error('Antwort nicht lesbar');
-    const res = applyPicks(items, groups, pools, picks);
-    items = res.items;
-    console.log(`Gemini hat ${res.changes.length} Gericht(e) neu gewählt.`);
-    res.changes.forEach((c) => console.log(`  ${c.slot}: ${titles.get(c.to)} – ${c.why}`));
+    const apiKey = process.env.GEMINI_API_KEY;
+    const model = process.env.GEMINI_MODEL || undefined;
+
+    if (process.env.GEMINI_PLAN_MODE === 'choose') {
+      const pools = buildPools(recipes, groups, avoidIds, seed);
+      const text = await askGemini(planMessages({ rulesText, groups, pools, history, favorites, titleOf: (id) => titles.get(id) }), { apiKey, model, temperature: 0.7, timeoutMs: 90000 });
+      const picks = parsePicks(text);
+      if (!picks) throw new Error('Antwort nicht lesbar');
+      const res = applyPicks(items, groups, pools, picks);
+      items = res.items;
+      console.log(`Gemini hat ${res.changes.length} Gericht(e) neu gewählt.`);
+    } else {
+      const compiled = compileBlocklist(JSON.parse(await readFile(new URL('../config/blocklist.json', import.meta.url), 'utf8')));
+      const avoid = [];
+      for (const slot of ['dinner', 'firma', 'lunch', 'breakfast']) {
+        const gs = groups
+          .filter((g) => g.slot === slot)
+          .map((g) => ({ ...g, maxMinutes: slot === 'dinner' ? (g.days.some((d) => d <= 2) ? rules.weekday_dinner_max_minutes || 30 : rules.dinner_max_minutes) : 60 }));
+        if (!gs.length) continue;
+        let todo = gs;
+        let rejected = [];
+        for (let round = 0; round < 2 && todo.length; round++) {
+          const text = await askGemini(writeMessages({ rulesText, slot, groups: todo, avoid, history, favorites, rejected }), { apiKey, model, temperature: 0.8, timeoutMs: 150000 });
+          const written = parseWritten(text) || [];
+          rejected = [];
+          const done = new Set();
+          for (const w of written) {
+            const g = todo.find((x) => x.g === w.g);
+            if (!g) continue;
+            const rec = recordFromWritten(w, slot, compiled);
+            if (!rec.ok) { rejected.push(`${w.title}: ${rec.reason}`); continue; }
+            const id = await saveWritten(rec, slot);
+            if (!id) continue;
+            replaceGroup(items, g, id);
+            g.recipe_id = id;
+            avoid.push(w.title);
+            done.add(g.g);
+            console.log(`  ${slot} (${g.days.map((d) => ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'][d]).join('+')}): ${w.title}`);
+          }
+          todo = todo.filter((g) => !done.has(g.g));
+        }
+        if (todo.length) console.warn(`  ${todo.length} ${slot}-Platz/Plätze ohne gültiges Rezept – bisheriges Rezept bleibt.`);
+      }
+    }
   } catch (e) {
     console.warn(`Gemini-Auswahl übersprungen: ${e.message}`);
   }

@@ -89,14 +89,20 @@ export function applyPicks(items, groups, pools, picks) {
     if (!g || p.id === g.recipe_id) continue;
     if (!pools[g.slot]?.some((r) => r.id === p.id)) continue; // nur Kandidaten
     if (used.has(p.id)) continue; // keine Dopplung in der Woche
-    for (const it of out) {
-      const same = it.recipe_id === g.recipe_id && (it.slot === g.slot || (g.slot === 'dinner' && it.leftover));
-      if (same) it.recipe_id = p.id;
-    }
+    replaceGroup(out, g, p.id);
     used.delete(g.recipe_id);
     used.add(p.id);
     g.recipe_id = p.id;
     changes.push({ g: g.g, slot: g.slot, to: p.id, why: p.why });
   }
   return { items: out, changes };
+}
+
+/** Ersetzt das Rezept einer Gruppe in allen zugehörigen Einträgen (bei Abendessen auch in den Resten). */
+export function replaceGroup(items, g, newId) {
+  for (const it of items) {
+    const same = it.recipe_id === g.recipe_id && (it.slot === g.slot || (g.slot === 'dinner' && it.leftover));
+    if (same) it.recipe_id = newId;
+  }
+  return items;
 }

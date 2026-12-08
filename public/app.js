@@ -148,7 +148,7 @@ function rowHtml(i) {
     meta.push(`${i.servings} Port.`);
   }
   if (i.note) meta.push(i.note);
-  const title = i.kind === 'recipe' && i.url
+  const title = i.kind === 'recipe' && /^https?:/.test(i.url || '')
     ? `<a href="${esc(i.url)}" target="_blank" rel="noopener noreferrer">${esc(itemTitle(i))}</a>`
     : esc(itemTitle(i));
   const swap = i.kind !== 'skip' ? `<button data-act="swap" data-id="${i.id}" title="Zufällig tauschen" aria-label="Tauschen">🔄</button>` : '';
@@ -583,7 +583,7 @@ async function renderPrep(main) {
   const save = () => { try { localStorage.setItem(key, JSON.stringify(checks)); } catch { /* ignorieren */ } };
   const uses = (t) => t.uses.map((u) => `${DAY_SHORT[u.day]} ${SLOT_NAME[u.slot] || u.slot}`).join(', ');
   const line = (id, t, sub) => `<label class="${checks[id] ? 'done' : ''}"><input type="checkbox" data-k="${esc(id)}" ${checks[id] ? 'checked' : ''}>
-    <span><span class="tt">${t.url ? `<a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer">${esc(t.title)}</a>` : esc(t.title)}</span>
+    <span><span class="tt">${/^https?:/.test(t.url || '') ? `<a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer">${esc(t.title)}</a>` : esc(t.title)}</span>
     <span class="sub">${esc(sub)}</span>${t.uses ? `<span class="for">für ${esc(uses(t))}</span>` : ''}</span></label>`;
   const sessions = prep.sessions.map((s) => {
     const total = s.tasks.reduce((a, t) => a + t.minutes, 0);

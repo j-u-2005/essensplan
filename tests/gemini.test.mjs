@@ -78,3 +78,60 @@ test('Sperrliste: Linsen und Polenta', async () => {
   assert.equal(checkRecipe({ title: 'Cremige Polenta', ingredients: ['150 g Polenta'] }, bl).blocked, true);
   assert.equal(checkRecipe({ title: 'Nudeln mit Hack', ingredients: ['300 g Nudeln', '300 g Hack'] }, bl).blocked, false);
 });
+
+import { selectKept, mergeKept } from '../src/lib/keep.js';
+test('Behalten: Frühstück/Mittag bis übermorgen, Rest vom Abend zieht Abendessen mit', () => {
+  const week = '2026-12-07'; // Mo
+  const rows = [
+    { day: 0, slot: 'breakfast', recipe_id: 1, leftover: 0 },
+    { day: 2, slot: 'breakfast', recipe_id: 2, leftover: 0 }, // Mi = morgen
+    { day: 3, slot: 'lunch', recipe_id: 3, leftover: 1 },     // Do = übermorgen, Rest
+    { day: 2, slot: 'dinner', recipe_id: 3, leftover: 0 },    // Quelle des Rests
+    { day: 3, slot: 'dinner', recipe_id: 4, leftover: 0 },    // Do Abend: neu
+    { day: 4, slot: 'breakfast', recipe_id: 5, leftover: 0 }, // Fr: neu
+  ];
+  const kept = selectKept(rows, week, '2026-12-08');
+  assert.deepEqual(kept.map((k) => `${k.day}:${k.slot}`).sort(), ['0:breakfast', '2:breakfast', '2:dinner', '3:lunch']);
+  const merged = mergeKept([{ day: 2, slot: 'breakfast', recipe_id: 9 }, { day: 4, slot: 'breakfast', recipe_id: 8 }, { day: 3, slot: 'dinner', recipe_id: 7 }], kept);
+  assert.equal(merged.find((i) => i.day === 2 && i.slot === 'breakfast').recipe_id, 2);
+  assert.equal(merged.filter((i) => i.day === 2 && i.slot === 'breakfast').length, 1);
+  assert.ok(merged.some((i) => i.recipe_id === 8));
+  assert.deepEqual(selectKept(rows, '2026-12-14', '2026-12-08'), []); // Folgewoche: nichts
+});
+
+import { parseWritten, recordFromWritten, pseudoUrl, writeMessages } from '../src/lib/gemini-write.js';
+import { replaceGroup } from '../src/lib/gemini-plan.js';
+const bl = compileBlocklist(JSON.parse(await readFile(new URL('../config/blocklist.json', import.meta.url), 'utf8')));
+const good = { g: 'g1', title: 'Cremige Hähnchen-Gemüse-Pfanne mit Reis', kueche: 'deutsch', minuten: 30, portionen: 4, haltbar_tage: 3,
+  zutaten: ['500 g Hähnchenbrustfilet', '300 g Reis', '2 Karotten', '200 ml Sahne', '2 EL Öl', '1 TL Salz'], schritte: ['Reis kochen.', 'Hähnchen anbraten, Gemüse dazu, Sahne einrühren.'] };
+
+test('parseWritten: gültig, zu kurz verworfen', () => {
+  const r = parseWritten(JSON.stringify({ recipes: [good, { g: 'g2', title: 'Nur Soße', zutaten: ['1 EL Öl'], schritte: ['x'] }] }));
+  assert.equal(r.length, 1);
+  assert.equal(r[0].servings, 4);
+  assert.equal(parseWritten('nix'), null);
+});
+
+test('recordFromWritten: Platz-Flag, Sperrliste', () => {
+  const w = parseWritten(JSON.stringify({ recipes: [good] }))[0];
+  const rec = recordFromWritten(w, 'dinner', bl);
+  assert.equal(rec.ok, true);
+  assert.equal(rec.row.s_dinner, 1);
+  assert.equal(rec.row.s_lunch, 0);
+  assert.equal(rec.row.shelf_days, 3);
+  assert.equal(rec.row.ingredients.length, 6);
+  const bad = parseWritten(JSON.stringify({ recipes: [{ ...good, zutaten: [...good.zutaten, '200 g rote Linsen'] }] }))[0];
+  const r2 = recordFromWritten(bad, 'dinner', bl);
+  assert.equal(r2.ok, false);
+  assert.match(r2.reason, /Linsen/u);
+});
+
+test('pseudoUrl, replaceGroup, writeMessages', () => {
+  assert.equal(pseudoUrl('Käse-Spätzle & Co'), 'gemini:kaese-spaetzle-co');
+  const its = [{ recipe_id: 1, slot: 'dinner', leftover: 0 }, { recipe_id: 1, slot: 'lunch', leftover: 1 }, { recipe_id: 1, slot: 'lunch', leftover: 0 }];
+  replaceGroup(its, { slot: 'dinner', recipe_id: 1 }, 9);
+  assert.deepEqual(its.map((i) => i.recipe_id), [9, 9, 1]);
+  const m = writeMessages({ rulesText: 'R', slot: 'dinner', groups: [{ g: 'g1', days: [3], persons: 4, maxMinutes: 40 }], avoid: [], history: [], favorites: [] });
+  assert.match(m[0].content, /vollständiges, echtes Rezept/u);
+  assert.match(m[1].content, /"tage":"Do"/u);
+});

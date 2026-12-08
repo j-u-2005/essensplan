@@ -160,3 +160,7 @@ Secret `GEMINI_API_KEY` im GitHub-Repo anlegen (Key von aistudio.google.com). Da
 ## Neu erzeugen ohne Verlust
 
 Wird ein vorhandener Plan überschrieben (`force` oder Knopf „Woche neu erzeugen“), bleiben Frühstück, Mittagessen und Firmenessen aller Tage bis übermorgen unverändert (bei Resten vom Abend auch das zugehörige Abendessen). Diese Rezepte werden im neuen Rest der Woche nicht noch einmal verwendet. Anpassen mit `KEEP_DAYS` (Anzahl Tage nach heute, Standard 2), abschalten mit `KEEP_DAYS=0`.
+
+## Gemini schreibt die Rezepte (Standard mit GEMINI_API_KEY)
+
+Beim Planen schreibt Gemini für jeden Platz der Woche ein vollständiges Rezept (Abendessen, Firma, Mittag, Frühstück in dieser Reihenfolge, jeweils mit den schon gewählten Titeln als „nicht wiederholen“). Jedes Rezept wird gegen die Sperrliste geprüft (abgelehnte werden einmal neu angefordert), klassifiziert und als Quelle `gemini` in der Datenbank gespeichert – inklusive Schritten. Es erscheint dann überall wie ein normales Rezept: Einkaufsliste, Meal-Prep-Plan, Tauschen, „Mag ich“/„Nie wieder“. Bei Fehlern bleibt das bisherige Rezept des Plans. `GEMINI_PLAN_MODE=choose` wählt stattdessen nur aus vorhandenen Rezepten, `GEMINI_PLAN=0` schaltet Gemini beim Planen ab.
