@@ -12,7 +12,8 @@ import { d1, d1Batch } from './d1.mjs';
 import { generatePlan, normalizeParams } from '../src/lib/generator.js';
 import { buildGroups, buildPools, planMessages, parsePicks, applyPicks } from '../src/lib/gemini-plan.js';
 import { askGemini } from '../src/lib/gemini.js';
-import { planningWeek, addDays, isValidISO, mondayOf, isoWeekNumber, formatShort } from '../src/lib/dates.js';
+import { selectKept, mergeKept } from '../src/lib/keep.js';
+import { berlinToday, planningWeek, addDays, isValidISO, mondayOf, isoWeekNumber, formatShort } from '../src/lib/dates.js';
 
 const rules = JSON.parse(await readFile(new URL('../config/rules.json', import.meta.url), 'utf8'));
 
@@ -57,15 +58,26 @@ const since = addDays(week, -7 * rules.no_repeat_weeks);
 const recentRows = await d1('SELECT DISTINCT recipe_id FROM plan_items WHERE recipe_id IS NOT NULL AND week_start >= ? AND week_start < ?', [since, week]);
 const recentIds = recentRows.map((r) => r.recipe_id);
 
+// Beim Überschreiben: Frühstück/Mittag (und Firma) bis übermorgen bleiben wie sie sind
+let kept = [];
+if (existing.length && process.env.KEEP_DAYS !== '0') {
+  const rows = await d1('SELECT day, slot, kind, recipe_id, title, servings, note, leftover FROM plan_items WHERE week_start = ?', [week]);
+  kept = selectKept(rows, week, berlinToday(), Number(process.env.KEEP_DAYS) || 2);
+  if (kept.length) console.log(`${kept.length} bestehende Einträge bis übermorgen bleiben erhalten.`);
+}
+const keptIds = kept.map((k) => k.recipe_id).filter(Boolean);
+const avoidIds = [...recentIds, ...keptIds];
+
 const seed = process.env.SEED ? Number(process.env.SEED) : Math.floor(Math.random() * 2 ** 31);
-let { items, warnings, stats } = generatePlan({ recipes, params, rules, seed, recentIds });
+let { items, warnings, stats } = generatePlan({ recipes, params, rules, seed, recentIds: avoidIds });
+items = mergeKept(items, kept);
 
 // Gemini wählt die Rezepte aus echten Kandidaten (nur mit GEMINI_API_KEY; bei Fehlern bleibt der Plan unverändert)
 if (process.env.GEMINI_API_KEY && process.env.GEMINI_PLAN !== '0') {
   try {
     const titles = new Map(recipes.map((r) => [r.id, r.title]));
-    const groups = buildGroups(items);
-    const pools = buildPools(recipes, groups, recentIds, seed);
+    const groups = buildGroups(items).filter((g) => !keptIds.includes(g.recipe_id));
+    const pools = buildPools(recipes, groups, avoidIds, seed);
     const histRows = await d1(
       `SELECT DISTINCT r.title FROM plan_items i JOIN recipes r ON r.id = i.recipe_id WHERE i.week_start >= ? AND i.week_start < ? AND i.leftover = 0 LIMIT 120`,
       [addDays(week, -35), week],

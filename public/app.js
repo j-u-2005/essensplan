@@ -216,7 +216,7 @@ async function onPlanClick(e) {
 }
 
 async function regenerate() {
-  if (state.plan?.items?.length && !confirm('Die ganze Woche wird neu erzeugt. Deine manuellen Änderungen gehen dabei verloren. Fortfahren?')) return;
+  if (state.plan?.items?.length && !confirm('Die Woche wird neu erzeugt. Frühstück und Mittagessen bis übermorgen bleiben unverändert, der Rest wird ersetzt (auch manuelle Änderungen). Fortfahren?')) return;
   try {
     await api('/api/regenerate', { method: 'POST', body: { week_start: state.week } });
     toast('Wird erzeugt – in ca. 1–2 Minuten neu laden');
