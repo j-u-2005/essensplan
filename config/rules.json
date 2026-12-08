@@ -136,13 +136,13 @@
       false
     ],
     "dinner_persons": [
-      1,
-      1,
-      1,
-      2,
-      2,
-      2,
-      2
+      4,
+      4,
+      4,
+      4,
+      4,
+      4,
+      4
     ]
   },
   "pantry": "^(salz|pfeffer|wasser|speiseöl|öl|olivenöl|rapsöl|sonnenblumenöl|pflanzenöl|salz und pfeffer|pfeffer und salz|eiswürfel|zucker)( |$)",

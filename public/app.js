@@ -32,7 +32,7 @@ async function api(path, options = {}) {
   const res = await fetch(path, {
     credentials: 'same-origin',
     ...options,
-    headers: { ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) },
+    headers: { ...((options.body || (options.method && options.method !== 'GET')) ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) },
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
   if (res.status === 401 && path !== '/api/login') {
@@ -666,7 +666,7 @@ async function renderWeek(main) {
     ['Mittag: Extra-Personen (Firma)', (d) => (d < 5 ? sel('lunch_extras', d, 0, 4) : '–')],
     ['Papa kocht selbst (Mittag)', (d) => (d < 5 ? chk('dad_cooks', d) : '–')],
     ['Bruder isst mit (alles kalt)', (d) => (d < 5 ? chk('brother', d) : '–')],
-    ['Abendessen: Personen', (d) => sel('dinner_persons', d, 1, 3)],
+    ['Abendessen: Personen', (d) => sel('dinner_persons', d, 1, 6)],
   ];
   main.innerHTML = `<div class="weekform">
     <table><thead><tr><th></th>${['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So'].map((d) => `<th>${d}</th>`).join('')}</tr></thead>

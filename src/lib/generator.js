@@ -38,7 +38,7 @@ export function normalizeParams(raw, defaults) {
     lunch_extras: arr('lunch_extras', (v) => clamp(Math.round(Number(v) || 0), 0, 4)),
     dad_cooks: arr('dad_cooks', truthy),
     brother: arr('brother', truthy),
-    dinner_persons: arr('dinner_persons', (v) => clamp(Math.round(Number(v) || 1), 1, 3)),
+    dinner_persons: arr('dinner_persons', (v) => clamp(Math.round(Number(v) || 1), 1, 6)),
   };
 }
 
