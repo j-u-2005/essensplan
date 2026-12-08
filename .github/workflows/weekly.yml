@@ -14,6 +14,7 @@ on:
           - all
           - import
           - plan
+          - review
           - reblock
           - pdf
           - export
@@ -45,6 +46,7 @@ jobs:
       CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
       CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
       D1_DATABASE_ID: ${{ secrets.D1_DATABASE_ID }}
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
       RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
       MAIL_TO: ${{ secrets.MAIL_TO }}
@@ -63,20 +65,26 @@ jobs:
       - name: Tests
         run: node --test "tests/*.test.mjs"
 
+      - name: Rezepte per KI prüfen
+        if: ${{ inputs.step == 'review' }}
+        env:
+          REVIEW_LIMIT: ${{ inputs.import_limit || '150' }}
+        run: node scripts/ai-review.mjs
+
       - name: Sperrliste neu anwenden
-        if: ${{ inputs.step == 'reblock' }}
+        if: ${{ inputs.step == 'reblock' || inputs.step == 'review' }}
         env:
           REBLOCK: '1'
         run: node scripts/import-recipes.mjs
 
       - name: Rezepte importieren
-        if: ${{ inputs.step != 'plan' && inputs.step != 'reblock' && inputs.step != 'pdf' && inputs.step != 'export' }}
+        if: ${{ inputs.step != 'plan' && inputs.step != 'reblock' && inputs.step != 'review' && inputs.step != 'pdf' && inputs.step != 'export' }}
         env:
           IMPORT_LIMIT: ${{ inputs.import_limit || '60' }}
         run: node scripts/import-recipes.mjs
 
       - name: Plan erzeugen
-        if: ${{ inputs.step != 'import' && inputs.step != 'reblock' && inputs.step != 'pdf' && inputs.step != 'export' }}
+        if: ${{ inputs.step != 'import' && inputs.step != 'reblock' && inputs.step != 'review' && inputs.step != 'pdf' && inputs.step != 'export' }}
         env:
           WEEK_START: ${{ inputs.week }}
           FORCE: ${{ inputs.force == 'true' && '1' || '' }}
@@ -87,11 +95,11 @@ jobs:
         run: node scripts/export-recipes.mjs
 
       - name: Mail-Bibliothek installieren
-        if: ${{ inputs.step != 'import' && inputs.step != 'reblock' && inputs.step != 'export' }}
+        if: ${{ inputs.step != 'import' && inputs.step != 'reblock' && inputs.step != 'review' && inputs.step != 'export' }}
         run: npm install nodemailer --no-save --no-audit --no-fund
 
       - name: PDF erzeugen und per Mail senden
-        if: ${{ inputs.step != 'import' && inputs.step != 'reblock' && inputs.step != 'export' }}
+        if: ${{ inputs.step != 'import' && inputs.step != 'reblock' && inputs.step != 'review' && inputs.step != 'export' }}
         env:
           WEEK: ${{ inputs.week }}
           SEND_ALWAYS: ${{ inputs.step == 'pdf' && '1' || '' }}
