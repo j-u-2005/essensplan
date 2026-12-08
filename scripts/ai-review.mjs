@@ -39,20 +39,24 @@ async function main() {
   const where = process.env.REVIEW_REDO === '1' ? '' : 'AND id NOT IN (SELECT recipe_id FROM recipe_ai)';
   const rows = await d1(`SELECT id, title, minutes, ingredients FROM recipes WHERE blocked = 0 AND source != 'manual' ${where} ORDER BY rating DESC, id LIMIT ?`, [LIMIT]);
   console.log(`Zu prüfen: ${rows.length} Rezepte (Anbieter ${provider()}).`);
-  let done = 0, kept = 0, cut = 0, failed = 0;
+  let done = 0, kept = 0, cut = 0, failed = 0, streak = 0;
   const batch = [];
+  const deadline = Date.now() + (Number(process.env.REVIEW_MAX_MINUTES) || 25) * 60000;
   for (const r of rows) {
+    if (Date.now() > deadline) { console.warn('Zeitlimit erreicht – Rest beim nächsten Lauf.'); break; }
     const lines = JSON.parse(r.ingredients).map((i) => [i.a, i.u, i.n].filter((x) => x !== null && x !== undefined).join(' '));
     let review = null;
     try {
       review = parseReview(await askLlm(reviewMessages({ title: r.title, minutes: r.minutes, ingredients: lines })));
     } catch (e) {
       console.warn(`  ! ${r.title}: ${e.message}`);
+      if (++streak >= 3) { console.error('3 Fehler in Folge – Abbruch. KI-Anbieter nicht erreichbar oder Key/Modell falsch (siehe Meldung oben).'); process.exitCode = 1; break; }
       if (e.quota) { console.warn('Tageskontingent erreicht – morgen weitermachen.'); break; }
       failed++;
       continue;
     }
-    if (!review) { failed++; continue; }
+    if (!review) { failed++; if (++streak >= 3) { console.error('3 unlesbare Antworten in Folge – Abbruch.'); process.exitCode = 1; break; } continue; }
+    streak = 0;
     const f = reviewFlags(review);
     const code = (f.s_breakfast ? 'B' : '') + (f.s_lunch ? 'L' : '') + (f.s_dinner ? 'D' : '') + (f.s_firma ? 'F' : '');
     const verdict = code ? 'ok' : 'reject';
@@ -62,6 +66,7 @@ async function main() {
       params: [r.id, verdict, code, review.reason, new Date().toISOString()],
     });
     done++;
+    if (done % 10 === 0) console.log(`  ${done}/${rows.length} geprüft …`);
     if (batch.length >= 20) await d1Batch(batch.splice(0));
   }
   if (batch.length) await d1Batch(batch);
