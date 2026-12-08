@@ -156,3 +156,7 @@ Secret `GEMINI_API_KEY` im GitHub-Repo anlegen (Key von aistudio.google.com). Da
 - Modell: `GEMINI_MODEL` (Standard gemini-3.8-flash, mit Ausweichmodellen).
 - Websuche über Gemini (Search Grounding) ist im kostenlosen Tarif der 3.x-Modelle nicht verfügbar und deshalb nicht eingebaut.
 - Linsen und Polenta stehen jetzt auf der Sperrliste (danach `reblock` ausführen).
+
+## Neu erzeugen ohne Verlust
+
+Wird ein vorhandener Plan überschrieben (`force` oder Knopf „Woche neu erzeugen“), bleiben Frühstück, Mittagessen und Firmenessen aller Tage bis übermorgen unverändert (bei Resten vom Abend auch das zugehörige Abendessen). Diese Rezepte werden im neuen Rest der Woche nicht noch einmal verwendet. Anpassen mit `KEEP_DAYS` (Anzahl Tage nach heute, Standard 2), abschalten mit `KEEP_DAYS=0`.

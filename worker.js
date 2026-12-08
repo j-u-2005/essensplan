@@ -1,6 +1,13 @@
 import rules from '../config/rules.json' with { type: 'json' };
 import { rankCandidates, normalizeParams, SLOTS, SLOT_ORDER } from './lib/generator.js';
 import { assembleWeek } from './lib/weekdata.js';
+import blocklistConfig from '../config/blocklist.json' with { type: 'json' };
+import { compileBlocklist, checkRecipe } from './lib/blocklist.js';
+import { classifyRecipe, rawContext } from './lib/classify.js';
+import { parseIngredient } from './lib/ingredients.js';
+import { flagLines } from './lib/substitutes.js';
+import { extractFromHtml, ingredientsFromText, stepsFromText, titleFromText, instagramEmbedUrl } from './lib/extract.js';
+import { readRecipeWithAi, transcribeAudio } from './lib/ai.js';
 import { isValidISO, weekdayIndex, planningWeek } from './lib/dates.js';
 
 const enc = new TextEncoder();
@@ -327,6 +334,191 @@ async function handleApi(request, env, url) {
     const rating = [-1, 0, 1].includes(b.rating) ? b.rating : 0;
     await env.DB.prepare('UPDATE recipes SET rating = ? WHERE id = ?').bind(rating, Number(m[1])).run();
     return json({ ok: true, rating });
+  }
+
+  // Eigene Rezepte (Instagram, YouTube, Familienrezepte …)
+  if (path === '/api/recipes/manual' && method === 'GET') {
+    const rows = (
+      await env.DB.prepare(
+        `SELECT id, title, url, servings, minutes, s_breakfast, s_lunch, s_dinner, s_firma, blocked FROM recipes WHERE source = 'manual' ORDER BY id DESC LIMIT 200`,
+      ).all()
+    ).results;
+    return json({ recipes: rows });
+  }
+
+  if (path === '/api/recipes/analyze' && method === 'POST') {
+    const b = await readBody(request);
+    const link = String(b.url || '').trim();
+    const text = String(b.text || '').trim();
+    const images = (Array.isArray(b.images) ? b.images : []).filter((x) => typeof x === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(x)).slice(0, 6);
+    const audio = typeof b.audio === 'string' && /^data:audio\/wav;base64,/.test(b.audio) && b.audio.length < 14000000 ? b.audio.split(',')[1] : '';
+    if (images.some((x) => x.length > 2500000)) return fail(413, 'Ein Bild ist zu groß. Bitte ein kleineres Foto oder einen Screenshot verwenden.');
+    let found = null;
+    let note = '';
+    const viaAi = async (opts) => {
+      try {
+        const r = await readRecipeWithAi(env, opts);
+        return r ? { ...r, how: opts.images?.length ? (opts.text?.includes('Gesprochener Text') ? 'Video (KI gelesen – bitte prüfen)' : 'Foto (KI gelesen – bitte prüfen)') : 'Text (KI gelesen – bitte prüfen)' } : null;
+      } catch (e) {
+        console.error('AI', e);
+        note = /limit|quota|neurons|capacity|exceeded/i.test(String(e.message)) ? 'Das KI-Tageskontingent ist aufgebraucht – morgen wieder verfügbar.' : `KI-Fehler: ${e.message}`;
+        return null;
+      }
+    };
+    if (images.length || audio) {
+      let spoken = '';
+      if (audio) {
+        try {
+          spoken = await transcribeAudio(env, audio);
+        } catch (e) {
+          console.error('Whisper', e);
+          note = /limit|quota|neurons|capacity|exceeded/i.test(String(e.message)) ? 'Das KI-Tageskontingent ist aufgebraucht – morgen wieder verfügbar.' : `Ton konnte nicht gelesen werden: ${e.message}`;
+        }
+      }
+      const combined = [text, spoken && `Gesprochener Text aus dem Video:\n${spoken}`].filter(Boolean).join('\n\n');
+      found = await viaAi({ images, text: combined });
+      if (!found) {
+        return json({ ok: false, title: '', message: `${note ? note + ' ' : ''}Aus Bild/Video konnte kein Rezept gelesen werden. Bitte ein schärferes Foto oder Screenshot versuchen (Zutaten und Schritte gut lesbar) – bei Videos hilft ein Video, in dem die Zutaten eingeblendet oder genannt werden.` });
+      }
+    }
+    if (!found && link) {
+      let u;
+      try {
+        u = new URL(link);
+      } catch {
+        return fail(400, 'Der Link ist ungültig.');
+      }
+      if (!/^https?:$/.test(u.protocol) || !u.hostname.includes('.') || /^(\d{1,3}\.){3}\d{1,3}$/.test(u.hostname) || /(^|\.)(localhost|local|internal)$/.test(u.hostname)) {
+        return fail(400, 'Dieser Link ist nicht erlaubt.');
+      }
+      const BROWSER_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15';
+      const tryFetch = async (target, ua) => {
+        const res = await fetch(target, {
+          headers: { 'user-agent': ua, 'accept-language': 'de-DE,de;q=0.9', accept: 'text/html,application/xhtml+xml' },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(8000),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return (await res.text()).slice(0, 1500000);
+      };
+      const targets = [];
+      const embed = instagramEmbedUrl(u.href);
+      if (embed) targets.push([embed, BROWSER_UA]);
+      targets.push([u.href, 'Mozilla/5.0 (compatible; EssensplanBot/1.0; privater Gebrauch)'], [u.href, BROWSER_UA]);
+      for (const [target, ua] of targets) {
+        try {
+          const r = extractFromHtml(await tryFetch(target, ua), u.href);
+          if (r && (!found || r.ingredients.length > found.ingredients.length || (!found.title && r.title))) found = r;
+          if (found && found.ingredients.length >= 2) break;
+        } catch (e) {
+          note = `Die Seite antwortete nicht (${e.message}).`;
+        }
+      }
+    }
+    if ((!found || found.ingredients.length < 2) && text) {
+      const ing = ingredientsFromText(text);
+      if (ing.length >= 2) {
+        found = { title: found?.title || titleFromText(text, ing), servings: found?.servings ?? null, minutes: found?.minutes ?? null, ingredients: ing, steps: stepsFromText(text), how: 'eingefügter Text' };
+      } else if (env.AI) {
+        const ai = await viaAi({ text });
+        if (ai) found = { ...ai, title: ai.title || found?.title || titleFromText(text, ai.ingredients) };
+      }
+    }
+    if (!found || found.ingredients.length < 2) {
+      return json({
+        ok: false,
+        title: found?.title || (text ? titleFromText(text, []) : ''),
+        message: `${note ? note + ' ' : ''}Aus dem Link konnten keine Zutaten gelesen werden (bei Instagram oft nicht möglich). Kopiere die Beschreibung des Beitrags in das Textfeld und klicke noch einmal auf „Auslesen“.`,
+      });
+    }
+    const lines = found.ingredients.slice(0, 60);
+    if (!found.title) found.title = titleFromText(text, lines);
+    const flagged = flagLines(lines, rawContext(found.title, []), compileBlocklist(blocklistConfig));
+    return json({ ok: true, title: found.title, servings: found.servings, minutes: found.minutes, ingredients: lines, steps: found.steps || [], flagged, how: found.how });
+  }
+
+  if (path === '/api/recipes/manual' && method === 'POST') {
+    const b = await readBody(request);
+    const title = String(b.title || '').trim().slice(0, 140);
+    const lines = (Array.isArray(b.ingredients) ? b.ingredients : String(b.ingredients || '').split('\n'))
+      .map((l) => String(l).replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .slice(0, 60);
+    if (!title) return fail(400, 'Titel fehlt.');
+    if (lines.length < 2) return fail(400, 'Bitte mindestens zwei Zutaten angeben (eine pro Zeile).');
+    const link = String(b.url || '').trim();
+    if (link && !/^https?:\/\//i.test(link)) return fail(400, 'Der Link muss mit http:// oder https:// beginnen.');
+    const slots = String(b.slots || '').toUpperCase();
+    if (!/[BLDF]/.test(slots)) return fail(400, 'Bitte mindestens eine Mahlzeit wählen (Frühstück, Mittag, Abend, Firma).');
+    const servings = Math.min(12, Math.max(1, Math.round(Number(b.servings)) || 4));
+    const minutes = Math.min(600, Math.max(5, Math.round(Number(b.minutes)) || 30));
+
+    const compiled = compileBlocklist(blocklistConfig);
+    const verdict = checkRecipe({ title, ingredients: lines, rawContext: rawContext(title, []) }, compiled);
+    if (verdict.blocked) {
+      const flagged = flagLines(lines, rawContext(title, []), compiled);
+      const titleHit = checkRecipe({ title, ingredients: [], rawContext: false }, compiled);
+      const msg = titleHit.blocked
+        ? `Der Titel enthält etwas von der Sperrliste (${titleHit.reasons.join(', ')}). Bitte Titel anpassen.`
+        : `Steht auf der Sperrliste: ${verdict.reasons.join(', ')}. Bitte Ersatz wählen oder die Zutat weglassen.`;
+      return json({ error: msg, flagged }, 409);
+    }
+
+    const cls = classifyRecipe({ title, ingredients: lines, minutes, categories: [], keywords: [] });
+    const parsed = lines.map(parseIngredient);
+    const id = crypto.randomUUID();
+    const finalUrl = link || `manual:${id}`;
+    const exists = await env.DB.prepare('SELECT id FROM recipes WHERE url = ?').bind(finalUrl).first();
+    if (exists) return fail(409, 'Dieser Link ist schon als Rezept gespeichert.');
+    const has = (c) => (slots.includes(c) ? 1 : 0);
+    const res = await env.DB.prepare(
+      `INSERT INTO recipes (url, source, title, image, servings, minutes, effort, ingredients,
+        s_breakfast, s_lunch, s_snack, s_dinner, cold_ok, micro_ok, shelf_days, batch_ok, sweet, oats, fructose,
+        cost, protein, dtype, leftover_ok, s_firma, raw_ctx, blocked, rating, imported_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    )
+      .bind(
+        finalUrl, 'manual', title, null, servings, minutes, cls.effort, JSON.stringify(parsed),
+        has('B'), has('L'), 0, has('D'), cls.cold_ok, cls.micro_ok, cls.shelf_days, cls.batch_ok, cls.sweet, cls.oats, cls.fructose,
+        cls.cost, cls.protein, cls.dtype, cls.leftover_ok, has('F'), rawContext(title, []) ? 1 : 0, 0, 1, new Date().toISOString(),
+      )
+      .run();
+    const newId = res.meta.last_row_id;
+    const steps = (Array.isArray(b.steps) ? b.steps : String(b.steps || '').split('\n'))
+      .map((x) => String(x).replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .slice(0, 40);
+    let stepsSaved = true;
+    if (steps.length) {
+      try {
+        await env.DB.prepare('INSERT OR REPLACE INTO recipe_steps (recipe_id, steps) VALUES (?, ?)').bind(newId, JSON.stringify(steps)).run();
+      } catch {
+        stepsSaved = false; // Tabelle fehlt: Migration 0003 noch nicht ausgeführt
+      }
+    }
+    return json({ ok: true, id: newId, steps_saved: stepsSaved });
+  }
+
+  if ((m = path.match(/^\/api\/recipes\/(\d+)\/steps$/)) && method === 'GET') {
+    let row = null;
+    try {
+      row = await env.DB.prepare('SELECT steps FROM recipe_steps WHERE recipe_id = ?').bind(Number(m[1])).first();
+    } catch {
+      row = null;
+    }
+    return json({ steps: row ? JSON.parse(row.steps) : [] });
+  }
+
+  if ((m = path.match(/^\/api\/recipes\/(\d+)$/)) && method === 'DELETE') {
+    const id = Number(m[1]);
+    const r = await env.DB.prepare("SELECT id FROM recipes WHERE id = ? AND source = 'manual'").bind(id).first();
+    if (!r) return fail(404, 'Eigenes Rezept nicht gefunden.');
+    await env.DB.prepare('DELETE FROM plan_items WHERE recipe_id = ?').bind(id).run();
+    await env.DB.prepare('DELETE FROM recipes WHERE id = ?').bind(id).run();
+    try {
+      await env.DB.prepare('DELETE FROM recipe_steps WHERE recipe_id = ?').bind(id).run();
+    } catch { /* Tabelle noch nicht angelegt */ }
+    return json({ ok: true });
   }
 
   if (path === '/api/recipes/search' && method === 'GET') {
